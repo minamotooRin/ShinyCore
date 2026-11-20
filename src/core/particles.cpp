@@ -82,8 +82,8 @@ std::expected<std::uint8_t,const char*> ScParticles::define(const ScParticleEmit
     auto valid=[](float n,float lo,float hi) { return std::isfinite(n)&&n>=lo&&n<=hi; };
     if(!capacity()) return std::unexpected("particles disabled by project capacity");
     if(emitters_.size()==64) return std::unexpected("particle emitter capacity exhausted (64)");
-    if(spec.image>128||(spec.image<128&&(spec.x<0||spec.y<0||spec.w<1||spec.h<1||spec.w>8192||spec.h>8192||
-        spec.x>8192-spec.w||spec.y>8192-spec.h)))
+    if(spec.image!=SC_NO_RESOURCE&&(spec.x<0||spec.y<0||spec.w<1||spec.h<1||spec.w>8192||spec.h>8192||
+        spec.x>8192-spec.w||spec.y>8192-spec.h))
         return std::unexpected("invalid particle texture region");
     if(!valid(spec.speed_min,0,bound)||!valid(spec.speed_max,spec.speed_min,bound)||
        !valid(spec.life_min,.001f,60)||!valid(spec.life_max,spec.life_min,60)||

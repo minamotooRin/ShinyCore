@@ -4,6 +4,7 @@
 #include <lua.hpp>
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <cstring>
 #include <stdexcept>
 #include <string_view>
@@ -217,7 +218,11 @@ V sc_debug_inspect(ScScript& script,std::string_view section,const V& request) {
     if(section=="metrics") {
         size_t entities=0,font_bytes=0,glyphs=0;
         for(const auto& e:world.entities) if(e.alive) ++entities;
-        for(const auto& r:world.resources) { font_bytes+=r.font_bytes.size(); glyphs+=r.glyphs.size(); }
+        std::set<const ScAssetFile*> fonts;
+        for(const auto& r:world.resources) {
+            if(r.type=="font"&&r.file&&fonts.insert(r.file.get()).second) font_bytes+=r.font_data().size();
+            glyphs+=r.glyphs.size();
+        }
         return V{V::Object{{"entities",number(entities)},{"entity_capacity",number(world.entities.size())},
             {"particles",number(world.particles.count)},{"particle_capacity",number(world.particles.capacity())},
             {"projectiles",number(world.projectiles?world.projectiles->count:0)},
@@ -240,7 +245,7 @@ V sc_debug_inspect(ScScript& script,std::string_view section,const V& request) {
             const auto& r=world.resources[at];
             rows.emplace_back(V::Object{{"name",V{r.name}},{"type",V{r.type}},{"path",V{r.path}},
                 {"width",V{double(r.image_width)}},{"height",V{double(r.image_height)}},
-                {"font_bytes",number(r.font_bytes.size())},{"cached_glyphs",number(r.glyphs.size())}});
+                {"font_bytes",number(r.font_data().size())},{"cached_glyphs",number(r.glyphs.size())}});
         }
     } else throw std::runtime_error("unknown inspection section");
     return V{V::Object{{"items",V{std::move(rows)}},{"total",number(total)},{"offset",number(offset)}}};

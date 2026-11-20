@@ -1,6 +1,8 @@
 #pragma once
 #include "shiny/core.h"
 #include "shiny/state.h"
+ScResult<std::vector<unsigned char>> sc_read_font(const std::string& path);
+ScResult<void> sc_font_metrics(ScResource&);
 ScResult<void> sc_font_load(ScResource&,const std::string& root);
 // Bounded lazy metrics shared by headless layout and native glyph pages.
 const ScGlyph* sc_font_glyph(const ScResource&,int codepoint);

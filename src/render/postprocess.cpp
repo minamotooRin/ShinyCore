@@ -20,7 +20,7 @@ void ScPostProcess::report(ScPostChain& post) const noexcept {
 }
 ScResult<void> ScPostProcess::prepare(ScPostChain& post,int width,int height) {
     if(!post.count) { clear(); report(post); return {}; }
-    if(failed_revision_==post.revision) { report(post); return std::unexpected(allocation_error_); }
+    if(failed_revision_==post.revision&&width==failed_width_&&height==failed_height_) { report(post); return std::unexpected(allocation_error_); }
     try {
         const auto count=std::min(post.count,size_t(2));
         if(width<1||height<1||width>8192||height>8192) throw std::runtime_error("postprocess dimensions must be 1..8192");
@@ -34,7 +34,7 @@ ScResult<void> ScPostProcess::prepare(ScPostChain& post,int width,int height) {
         for(size_t i=count;i<targets_.size();++i) targets_[i].reset();
         width_=width; height_=height; failed_revision_=0; allocation_error_.clear(); report(post); return {};
     } catch(const std::exception& error) {
-        failed_revision_=post.revision; allocation_error_=error.what(); report(post);
+        failed_revision_=post.revision; failed_width_=width; failed_height_=height; allocation_error_=error.what(); report(post);
         return std::unexpected(allocation_error_);
     }
 }

@@ -35,9 +35,9 @@ ScResult<std::vector<int>> sc_utf8(std::string_view text) {
     }
     return result;
 }
-ScResult<void> sc_font_load(ScResource& resource,const std::string& root) {
-    std::ifstream input(root+"/"+resource.path,std::ios::binary|std::ios::ate);
-    if(!input) return std::unexpected("font unavailable: "+resource.path);
+ScResult<std::vector<unsigned char>> sc_read_font(const std::string& path) {
+    std::ifstream input(path,std::ios::binary|std::ios::ate);
+    if(!input) return std::unexpected("font unavailable: "+path);
     auto length=input.tellg(); if(length<12||length>32*1024*1024) return std::unexpected("invalid font size");
     std::vector<unsigned char> bytes(static_cast<size_t>(length)); input.seekg(0); input.read(reinterpret_cast<char*>(bytes.data()),length);
     // Accept standalone sfnt fonts, with bounded table directories before stb.
@@ -50,6 +50,18 @@ ScResult<void> sc_font_load(ScResource& resource,const std::string& root) {
         size_t at=12+i*16,offset=u32(at+8),size=u32(at+12);
         if(offset>bytes.size()||size>bytes.size()-offset) return std::unexpected("font table exceeds file bounds");
     }
+    return bytes;
+}
+ScResult<void> sc_font_load(ScResource& resource,const std::string& root) {
+    auto bytes=sc_read_font(root+"/"+resource.path);
+    if(!bytes) return std::unexpected(bytes.error());
+    auto file=std::make_shared<ScAssetFile>();
+    file->font_bytes=std::move(*bytes);
+    resource.file=std::move(file);
+    return sc_font_metrics(resource);
+}
+ScResult<void> sc_font_metrics(ScResource& resource) {
+    const auto bytes=resource.font_data();
     stbtt_fontinfo info{}; int offset=stbtt_GetFontOffsetForIndex(bytes.data(),0);
     if(offset<0||!stbtt_InitFont(&info,bytes.data(),offset)) return std::unexpected("invalid TrueType font: "+resource.path);
     auto chars=sc_utf8(resource.characters); if(!chars) return std::unexpected(chars.error());
@@ -62,16 +74,15 @@ ScResult<void> sc_font_load(ScResource& resource,const std::string& root) {
         int advance=0,bearing=0; stbtt_GetCodepointHMetrics(&info,code,&advance,&bearing);
         resource.glyphs.push_back({code,static_cast<int>(static_cast<float>(advance)*scale)});
     }
-    resource.font_bytes=std::move(bytes);
     return {};
 }
 const ScGlyph* sc_font_glyph(const ScResource& resource,int codepoint) {
     auto at=std::lower_bound(resource.glyphs.begin(),resource.glyphs.end(),codepoint,
         [](const ScGlyph& glyph,int code){ return glyph.codepoint<code; });
     if(at!=resource.glyphs.end()&&at->codepoint==codepoint) return &*at;
-    if(resource.font_bytes.empty()) return nullptr;
+    if(resource.font_data().empty()) return nullptr;
     stbtt_fontinfo info{};
-    if(!stbtt_InitFont(&info,resource.font_bytes.data(),0)||!stbtt_FindGlyphIndex(&info,codepoint)) return nullptr;
+    if(!stbtt_InitFont(&info,resource.font_data().data(),0)||!stbtt_FindGlyphIndex(&info,codepoint)) return nullptr;
     if(resource.glyphs.size()>=8192) throw std::runtime_error("font metric cache exhausted (8192 glyphs): "+resource.name);
     int advance=0,bearing=0;
     stbtt_GetCodepointHMetrics(&info,codepoint,&advance,&bearing);

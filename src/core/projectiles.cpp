@@ -126,7 +126,7 @@ void ScProjectiles::erase(std::size_t i) noexcept {
 void ScProjectiles::clear() noexcept { count=0; hits.clear(); first_=last_=no_link; draw_dirty_=true; }
 std::uint8_t ScProjectiles::add_sprite(const ScProjectileSprite& s) {
     if(sprite_count==sprites.size()) throw std::runtime_error("projectile sprite capacity exhausted (64)");
-    if(s.resource>=128||s.x<0||s.y<0||s.w<1||s.h<1||s.w>8192||s.h>8192||s.x>8192-s.w||s.y>8192-s.h||
+    if(s.resource==SC_NO_RESOURCE||s.x<0||s.y<0||s.w<1||s.h<1||s.w>8192||s.h>8192||s.x>8192-s.w||s.y>8192-s.h||
        !std::isfinite(s.width)||!std::isfinite(s.height)||s.width<=0||s.height<=0||s.width>4096||s.height>4096)
         throw std::invalid_argument("invalid projectile sprite bounds");
     sprites[sprite_count++]=s; return static_cast<std::uint8_t>(sprite_count);

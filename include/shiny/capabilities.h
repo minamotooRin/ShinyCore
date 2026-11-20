@@ -4,7 +4,7 @@
 struct ScCapability { std::string_view name; bool available; };
 inline constexpr ScCapability SC_CAPABILITIES[]={
     {"core",true},{"physics",true},{"input",true},{"text",true},{"audio",true},
-    {"projectiles",true},{"navigation",true},{"save",true},{"settings",true},
+    {"vector",true},{"projectiles",true},{"navigation",true},{"save",true},{"settings",true},
 #ifdef SC_GRAPHICS_CAPABILITY
     {"graphics",true},
 #else

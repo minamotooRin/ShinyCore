@@ -7,6 +7,7 @@ local Guide=require("guide")
 local Input=require("shiny.input")
 local Controls=require("controls")
 local View=require("presentation")
+local Aqueduct=require("aqueduct")
 local Game={}
 local cues={
     jump={volume=.13,priority=1,bus="sfx"},land={volume=.11,priority=1,bus="sfx"},
@@ -124,6 +125,7 @@ function Game.room(index)
     return {
         title="ShinyCore / Crossing / "..level.name,width=384,height=216,gravity=550,ambient=1,map=terrain(level),
         init=function()
+            if level.gap then Aqueduct.init() end
             actions=Controls.new(); animation=View.player(); airborne=false; ground_seen=false
             ending_save_failed=false; finish_ready=false; load_ready=false
             dust=sc.particles.define{speed_min=12,speed_max=34,life_min=.24,life_max=.42,
@@ -197,6 +199,7 @@ function Game.room(index)
             if c.complete then finish(); publish(); return end
             notice_time=math.max(0,notice_time-dt); if notice_time==0 then notice=nil end
             stage.time=stage.time+dt; respawn=math.max(0,respawn-dt)
+            if level.gap then Aqueduct.update(stage.time,sc.get(platform).x+level.platform.w*.5) end
             local p=sc.get(player)
             local in_water=level.gap and p.x+p.w>level.gap[1] and p.x<level.gap[2] and p.y>192
             if in_water or p.y>244 or Input.pressed(actions,"rescue") then reset_player(); publish(); return end
@@ -303,7 +306,7 @@ function Game.room(index)
                     near={x=b.x,y=b.y,label=level.controls[i][3],index=i}; break
                 end
             end
-            if level.gap then sc.rect(level.gap[1],190,level.gap[2]-level.gap[1],4,"#70BFFFFF") end
+            if level.gap then Aqueduct.draw() end
             for i,p in ipairs(level.controls) do
                 local _,state=View.control(index,stage,i)
                 View.marker(p[1]-7,p[2]+7,state)

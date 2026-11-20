@@ -12,12 +12,14 @@
 #include "gpu_timer.h"
 #include "draw_order.h"
 #include "quads.h"
+#include "vector_batch.h"
 #ifdef SC_HAS_STREAMING
 #include "image_cache.h"
 #endif
 #ifdef SC_HAS_ADVANCED_RENDER
 #include "materials.h"
 #include "postprocess.h"
+#include "color_target.h"
 #include "occlusion.h"
 #include "normals.h"
 #endif
@@ -59,9 +61,12 @@ struct Backend final {
     ScGpuMaterials materials;
     const ScMaterials* material_bindings{}; // Borrowed only during one frame submission.
     ScPostProcess postprocess;
+    std::unique_ptr<ScColorTarget> background;
+    bool background_copied{};
     std::unique_ptr<ScOcclusion> occlusion;
     ScGpuNormals normals;
 #endif
+    ScRenderProfile* frame_profile{};
     ScCameraView view;
     Camera2D camera{};
     bool pixel_snap{true};
@@ -98,7 +103,7 @@ struct Backend final {
 #endif
 #ifdef SC_HAS_ADVANCED_RENDER
         material_bindings=nullptr; materials.clear();
-        postprocess.clear();
+        postprocess.clear(); background.reset();
         occlusion.reset();
         normals.clear();
 #endif
@@ -265,6 +270,33 @@ static float viewport_scale() {
         static_cast<float>(std::max(1,GetScreenHeight()))/static_cast<float>(backend.height));
     return !backend.smooth&&fit>=1?std::floor(fit):fit;
 }
+namespace {
+struct SceneSize { int width,height; };
+SceneSize scene_size(const ScWorld& w) {
+    if(!w.native_resolution) return {w.view_width,w.view_height};
+    const float scale=viewport_scale()*float(GetRenderWidth())/float(std::max(GetScreenWidth(),1));
+    return {std::max(1,int(std::lround(float(w.view_width)*scale))),std::max(1,int(std::lround(float(w.view_height)*scale)))};
+}
+struct SceneTargets {
+    TargetOwner scene,light,final;
+    explicit SceneTargets(SceneSize size) {
+        if(backend.scene.get().texture.width==size.width&&backend.scene.get().texture.height==size.height) return;
+        scene.reset(LoadRenderTexture(size.width,size.height));
+        light.reset(LoadRenderTexture(size.width,size.height));
+        final.reset(LoadRenderTexture(size.width,size.height));
+        if(!scene||!light||!final) throw std::runtime_error("could not allocate world render targets");
+        SetTextureFilter(final.get().texture,backend.smooth?TEXTURE_FILTER_BILINEAR:TEXTURE_FILTER_POINT);
+        SetTextureWrap(final.get().texture,TEXTURE_WRAP_CLAMP);
+    }
+    void commit() {
+        if(!scene) return;
+        backend.scene=std::move(scene); backend.light=std::move(light); backend.final=std::move(final);
+#ifdef SC_HAS_ADVANCED_RENDER
+        backend.background.reset();
+#endif
+    }
+};
+}
 void sc_render_close(void) { backend.close(); }
 
 bool sc_render_should_close(void) {
@@ -360,7 +392,7 @@ static FontPage font_page(const ScResource& resource,int first,int size) {
     std::array<int,64> codes{};
     for(int i=0;i<64;++i) codes[static_cast<size_t>(i)]=first+i;
     FontPage page; page.first=first; page.size=size;
-    page.font.reset(LoadFontFromMemory(".ttf",resource.font_bytes.data(),static_cast<int>(resource.font_bytes.size()),
+    page.font.reset(LoadFontFromMemory(".ttf",resource.font_data().data(),static_cast<int>(resource.font_data().size()),
         size,codes.data(),static_cast<int>(codes.size())));
     if(!page.font) throw std::runtime_error("cannot upload font page: "+resource.name);
     SetTextureFilter(page.font.get().texture,TEXTURE_FILTER_POINT);
@@ -387,6 +419,8 @@ static std::expected<void,const char*> collect_occlusion(ScOcclusion& occlusion,
 #endif
 bool sc_render_prepare_assets(const ScWorld* world,char* error,size_t error_size,ScScript* script) {
     try {
+        const auto target_size=scene_size(*world);
+        SceneTargets targets(target_size);
         const auto capacity=world->entities.size()+world->draws.size()+world->layers.size();
         if(backend.scene_order.size()<capacity) backend.scene_order.resize(capacity);
         std::array<Asset,TEXTURE_CAPACITY> assets;
@@ -458,11 +492,11 @@ bool sc_render_prepare_assets(const ScWorld* world,char* error,size_t error_size
             return false;
         }
         if(script&&script->materials) {
-            auto prepared=postprocess.prepare(script->materials->post,world->view_width,world->view_height);
+            auto prepared=postprocess.prepare(script->materials->post,target_size.width,target_size.height);
             if(!prepared) { snprintf(error,error_size,"%s",prepared.error().c_str()); return false; }
         }
         if(script) {
-            auto prepared=normals.prepare(script->lighting,world->view_width,world->view_height);
+            auto prepared=normals.prepare(script->lighting,target_size.width,target_size.height);
             if(!prepared) { snprintf(error,error_size,"normal resources: %s",prepared.error().c_str()); return false; }
         }
 #endif
@@ -474,6 +508,7 @@ bool sc_render_prepare_assets(const ScWorld* world,char* error,size_t error_size
         backend.occlusion=std::move(occlusion);
         backend.normals=std::move(normals);
 #endif
+        targets.commit();
         backend.assets=std::move(assets); backend.asset_count=count; backend.fonts=std::move(fonts);
 #ifdef SC_HAS_STREAMING
         backend.streamed_paths=std::move(streamed_paths);
@@ -547,6 +582,43 @@ static void draw_image(const ScDraw* d,float x,float y) {
     else if(material) EndShaderMode();
 #endif
 }
+static bool bind_vector_material([[maybe_unused]] std::uint64_t id) {
+#ifdef SC_HAS_ADVANCED_RENDER
+    Texture2D background{};
+    auto* materials=backend.material_bindings;
+    const auto slot=static_cast<std::size_t>(id&65535);
+    if(materials&&slot<materials->entries().size()&&materials->entries()[slot].scene_read) {
+        const auto scene=backend.scene.get();
+        if(!backend.background_copied) {
+            rlDrawRenderBatchActive();
+            if(!backend.background) {
+                auto target=std::make_unique<ScColorTarget>();
+                target->open(scene.texture.width,scene.texture.height);
+                backend.background=std::move(target);
+            }
+            rlBindFramebuffer(RL_READ_FRAMEBUFFER,scene.id);
+            rlBindFramebuffer(RL_DRAW_FRAMEBUFFER,backend.background->value.id);
+            constexpr int color_buffer_bit=0x4000;
+            rlBlitFramebuffer(0,0,scene.texture.width,scene.texture.height,0,0,scene.texture.width,scene.texture.height,color_buffer_bit);
+            rlEnableFramebuffer(scene.id);
+            backend.background_copied=true;
+            if(backend.frame_profile) ++backend.frame_profile->scene_copies;
+        }
+        background=backend.background->value.texture;
+    }
+    return backend.materials.begin(id,texture,background);
+#else
+    return false;
+#endif
+}
+static void draw_vector(ScVectorBatch& batch,const ScWorld& w,const ScDraw& draw) {
+#ifdef SC_HAS_ADVANCED_RENDER
+    const bool normals=backend.normals.drawing();
+#else
+    constexpr bool normals=false;
+#endif
+    batch.draw(w,draw,backend.view.visible,backend.camera.zoom,normals);
+}
 static void draw_commands(const ScWorld *world,bool screen,float scale=1,Vector2 origin={}) {
     std::array<Rectangle,32> clips{}; size_t depth=0;
     const Rectangle viewport{0,0,static_cast<float>(backend.width),static_cast<float>(backend.height)};
@@ -556,9 +628,12 @@ static void draw_commands(const ScWorld *world,bool screen,float scale=1,Vector2
         BeginScissorMode(static_cast<int>(left),static_cast<int>(top),
                         area.width>0?static_cast<int>(right-left):0,area.height>0?static_cast<int>(bottom-top):0);
     };
+    ScVectorBatch vectors(bind_vector_material,backend.frame_profile);
     if(screen) clip(viewport);
     for (std::size_t i=0;i<static_cast<std::size_t>(world->draw_count);i++) {
         const ScDraw *d=&world->draws[i]; if (d->screen!=screen||d->layered) continue;
+        if(d->kind==SC_DRAW_VECTOR) { draw_vector(vectors,*world,*d); continue; }
+        vectors.finish();
         float x=screen?std::floor(d->x):position(d->x),y=screen?std::floor(d->y):position(d->y);
         if (d->kind==SC_DRAW_RECT) DrawRectangleRec(Rectangle{x,y,d->w,d->h},rgba(d->color));
         else if (d->kind==SC_DRAW_CIRCLE) DrawCircleV(Vector2{x,y},d->w,rgba(d->color));
@@ -675,14 +750,22 @@ public:
 static void draw_entities(const ScWorld *world) {
     const auto count=sc_scene_order(*world,backend.scene_order);
     if(!count) throw std::runtime_error(count.error());
+    ScVectorBatch vectors(bind_vector_material,backend.frame_profile);
     for(std::size_t i=0;i<*count;++i) {
         const auto& item=backend.scene_order[i];
+        if(item.kind==ScSceneKind::command&&world->draws[item.index].kind==SC_DRAW_VECTOR) {
+            draw_vector(vectors,*world,world->draws[item.index]); continue;
+        }
+        vectors.finish();
         if(item.kind==ScSceneKind::map) { draw_layer(world,world->layers[item.index]); continue; }
-        if(item.kind==ScSceneKind::image) {
+        if(item.kind==ScSceneKind::command) {
             const auto& draw=world->draws[item.index];
-            if(draw.screen) EndMode2D();
+            if(draw.screen) {
+                EndMode2D();
+                BeginMode2D(Camera2D{{},{},0,backend.camera.zoom/backend.view.zoom});
+            }
             draw_image(&draw,draw.screen?std::floor(draw.x):position(draw.x),draw.screen?std::floor(draw.y):position(draw.y));
-            if(draw.screen) BeginMode2D(backend.camera);
+            if(draw.screen) { EndMode2D(); BeginMode2D(backend.camera); }
             continue;
         }
         const ScEntity* e=&world->entities[item.index];
@@ -781,7 +864,7 @@ static void draw_lights(const ScWorld *world,ScScript* script) {
             const auto points=backend.occlusion->outline(light.x+offset.x,light.y+offset.y,light.radius,light.ignore,light.shadows);
             const float strength=light.intensity*(static_cast<float>(color.a)/255)*offset.weight;
             const auto screen=sc_camera_to_screen(backend.view,{light.x+offset.x,light.y+offset.y});
-            const auto normal_texture=backend.normals.light(screen.x,screen.y,light.height*backend.view.zoom);
+            const auto normal_texture=backend.normals.light(screen.x*(backend.camera.zoom/backend.view.zoom),screen.y*(backend.camera.zoom/backend.view.zoom),light.height*backend.camera.zoom);
             rlBegin(RL_TRIANGLES);
             // Changing primitive mode resets raylib's batch texture to white.
             rlSetTexture(normal_texture?normal_texture:rlGetTextureIdDefault());
@@ -917,14 +1000,35 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
 #ifndef SC_HAS_DEVTOOLS
     (void)script;
 #endif
-    if(profile) backend.gpu_timer.begin(*profile);
+    const auto target_size=scene_size(*world);
+    try {
+        SceneTargets replacement(target_size);
+#ifdef SC_HAS_ADVANCED_RENDER
+        if(replacement.scene&&script) {
+            if(script->materials) {
+                auto ready=backend.postprocess.prepare(script->materials->post,target_size.width,target_size.height);
+                if(!ready) throw std::runtime_error(ready.error());
+            }
+            auto ready=backend.normals.prepare(script->lighting,target_size.width,target_size.height);
+            if(!ready) throw std::runtime_error(ready.error());
+        }
+        backend.background_copied=false;
+#endif
+        replacement.commit();
+    } catch(const std::exception& e) { std::snprintf(backend.error,sizeof backend.error,"%s",e.what()); return; }
+    backend.frame_profile=profile;
+    if(profile) {
+        profile->path_rebuilds=world->vectors?world->vectors->rebuilds:0;
+        backend.gpu_timer.begin(*profile);
+    }
     backend.alpha=alpha;
     if (key_pressed(KEY_F1)) backend.stats=!backend.stats;
     if (key_pressed(KEY_F2)) backend.hitboxes=!backend.hitboxes;
     if (key_pressed(KEY_F3)) backend.lighting=!backend.lighting;
     backend.view=sc_display_camera(*world,alpha); backend.pixel_snap=world->camera.pixel_snap;
     const auto& view=backend.view;
-    backend.camera={{view.offset.x,view.offset.y},{view.center.x,view.center.y},view.rotation*180/PI_F,view.zoom};
+    const float density=float(target_size.width)/float(world->view_width);
+    backend.camera={{view.offset.x*density,view.offset.y*density},{view.center.x,view.center.y},view.rotation*180/PI_F,view.zoom*density};
     BeginTextureMode(backend.scene.get());
     ClearBackground(rgba(world->map.background));
     BeginMode2D(backend.camera);
@@ -942,7 +1046,7 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     if (backend.lighting) draw_lights(world,script);
     BeginTextureMode(backend.final.get());
     ClearBackground(BLACK);
-    Rectangle source={0,0,(float)backend.width,-(float)backend.height};
+    Rectangle source={0,0,float(target_size.width),-float(target_size.height)};
     // These targets already contain composited RGB. Copying them with source
     // alpha would darken translucent geometry a second time.
     rlSetBlendFactors(RL_ONE,RL_ZERO,RL_FUNC_ADD); BeginBlendMode(BLEND_CUSTOM);
@@ -1010,7 +1114,7 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
             if(p.emitter[i]) {
                 const auto index=static_cast<std::size_t>(p.emitter[i]-1);
                 const auto& style=definitions[index]; desired_additive=style.additive;
-                if(style.image<128) {
+                if(style.image!=SC_NO_RESOURCE) {
                     const auto* image=images[index]; if(!image) continue;
                     desired_texture=image->id; material=image_materials[index];
                     const float longest=static_cast<float>(std::max(style.w,style.h));
@@ -1063,7 +1167,7 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     draw_commands(world,true,scale,origin);
     EndMode2D();
     clip_overlay();
-    auto debug_camera=backend.camera;
+    Camera2D debug_camera{ {view.offset.x,view.offset.y},{view.center.x,view.center.y},view.rotation*180/PI_F,view.zoom };
     debug_camera.offset={origin.x+debug_camera.offset.x*scale,origin.y+debug_camera.offset.y*scale};
     debug_camera.zoom*=scale;
     BeginMode2D(debug_camera);

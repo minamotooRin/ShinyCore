@@ -19,6 +19,23 @@
 ---@alias ScAction 'left'|'right'|'up'|'down'|'jump'|'action'
 ---@alias ScTile '.'|'#'|'=' # Empty, solid, one-way platform.
 
+---@class ScVectorStyle
+-- Fields generated from native --api.
+---@field rule? 'nonzero'|'evenodd' # Compound fill rule, default nonzero.
+---@field width? number # Zero fills, positive width strokes in local units.
+---@field cap? 'butt'|'round' # Open stroke end, default butt.
+---@field join? 'bevel'|'round' # Stroke corner, default bevel.
+
+---@class ScVectorPaint
+-- Fields generated from native --api.
+---@field x? number # World origin X.
+---@field y? number # World origin Y.
+---@field scale? number # Uniform local scale, default one.
+---@field angle? number # Rotation in radians.
+---@field layer? integer # World layer; omitted draws after layered geometry.
+---@field color? ScColor # Multiplicative RGBA tint.
+---@field material? integer # Surface material from the advanced build.
+
 ---@class ScNavigationMask
 -- Fields generated from native --api.
 ---@field x number # Read-only. World-pixel origin of the selected grid.
@@ -50,11 +67,13 @@
 -- Fields generated from native --api.
 ---@field shader string # Declared fragment shader resource name.
 ---@field uniforms? table<string,ScMaterialUniformSpec> # At most 32 named definitions; omitted uses an empty map. Default {}.
+---@field scene_read? boolean # World vector surface samples the background before the first visible refractor. Default false.
 ---@field postprocess? boolean # True reserves sc_scene/sc_resolution and limits auxiliary textures to three. Default false.
 
 ---@class ScMaterialInfo
 -- Fields generated from native --api.
 ---@field shader string # Read-only. Project-relative shader path.
+---@field scene_read boolean # Read-only. Samples the world background.
 ---@field revision integer # Read-only. Requested source revision.
 ---@field postprocess boolean # Read-only. Whether this is a postprocess material.
 ---@field compiled_revision integer # Read-only. Last successfully compiled GPU revision; zero in headless mode.
@@ -541,6 +560,28 @@
 
 ---@class ScAPI
 sc = {}
+sc.vector = {}
+---Compile a room-owned path from M/L/Q/C/Z command arrays.
+---Phases: load, init, update.
+---@param commands table[]
+---@param style? ScVectorStyle
+---@return integer
+function sc.vector.create(commands, style) end
+---Draw a cached path in world coordinates.
+---Phases: draw.
+---@param path integer
+---@param paint? ScVectorPaint
+function sc.vector.draw(path, paint) end
+---Draw ordered pairs {ax,ay,bx,by,colorA?,colorB?} as a continuous ribbon.
+---Phases: draw.
+---@param edges table[]
+---@param paint? ScVectorPaint
+function sc.vector.strip(edges, paint) end
+---Release a path before the end of its room.
+---Phases: load, init, update.
+---@param path integer
+function sc.vector.release(path) end
+
 
 ---Create an entity; unspecified fields use defaults.
 ---Phases: load, init, update.
@@ -882,10 +923,11 @@ function sc.net.join(ipv4, port) end
 ---@field id? string # Stable 1..128 byte ASCII letters, digits, dot, underscore or hyphen; dot-only . and .. are invalid. Required for saves.
 ---@field entry? string # Project-relative .lua entry path, shorter than 512 bytes. Default "main.lua".
 ---@field rooms? string[] # Up to 256 project-relative .lua paths checked by --check-all.
----@field resources? table<string,ScResource> # At most 128 named resource declarations.
+---@field resources? table<string,ScResource> # Named resources; aliases may share a project-relative file.
 ---@field data_version? integer # Positive save data version; old versions are not accepted. Default 1.
 ---@field limits? ScProjectLimits # Room capacities, allocated at project load.
 ---@field modules? string[] # Up to 32 required build capabilities reported by --api.
+---@field render? {resolution:'pixel'|'native'} # World render target resolution. Defaults to pixel.
 ---@field display? ScSettingsPatch # Application defaults; valid persisted preferences take precedence.
 ---@field stream_indexes? table<string,string> # At most 256 room .lua path to built map .json index mappings; requires streaming.
 -- Optional project.lua returns ScProject; unknown fields error. It contains data, not callbacks.
@@ -1511,9 +1553,9 @@ function sc.material.bind_image(image, material) end
 ---Phases: load, init, update, draw, ui_update.
 ---@return ScMaterialCapacity
 function sc.material.capacity() end
----Create a room material from a declared fragment shader; uniforms map names to {type,value}. postprocess defaults false; true reserves sc_scene/sc_resolution and permits 3 auxiliary textures.
+---Create a room material from a declared fragment shader. Uniforms map names to {type,value}. Enabling scene_read or postprocess reserves sc_scene and sc_resolution and permits three auxiliary textures.
 ---Phases: load, init, update.
----Capacity: 64 materials; 32 uniforms; auxiliary textures: image 4, postprocess 3.
+---Capacity: 64 materials; 32 uniforms; 4 auxiliary textures, or 3 with scene_read or postprocess.
 ---@param spec ScMaterialSpec # Declared shader and optional typed uniform definitions.
 ---@return integer
 function sc.material.create(spec) end

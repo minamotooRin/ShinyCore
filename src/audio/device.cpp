@@ -123,8 +123,10 @@ std::expected<void,std::string> ScAudioDevice::update(const ScAudioState& mixer,
 std::expected<void,std::string> sc_audio_validate(std::span<const ScResource> resources,const char* root) {
     try {
         for(const auto& resource:resources) if(resource.type=="sound"||resource.type=="music") {
+            if(resource.file&&resource.file->audio_verified) continue;
             Owned<Wave,IsWaveValid,UnloadWave> wave{LoadWave((std::string(root)+"/"+resource.path).c_str())};
             if(!wave) return std::unexpected("cannot decode audio: "+resource.path);
+            if(resource.file) resource.file->audio_verified=true;
         }
         return {};
     } catch(const std::exception& error) { return std::unexpected(error.what()); }

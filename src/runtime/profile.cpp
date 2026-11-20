@@ -2,6 +2,7 @@
 #include "shiny/script.h"
 #include "shiny/projectiles.h"
 #include "../platform/process_memory.h"
+#include "../content/resource_files.h"
 #include <algorithm>
 #include <iomanip>
 #include <ostream>
@@ -39,6 +40,10 @@ void ScProfileWriter::frame(ScFrameProfile& frame,const ScScript& script,std::ui
         <<",\"projectiles\":"<<(world.projectiles?world.projectiles->count:0)
         <<",\"projectile_capacity\":"<<(world.projectiles?world.projectiles->x.size():0)
         <<",\"projectile_hits_total\":"<<(world.projectiles?world.projectiles->total_hits:0)
+        <<",\"room_font_reads\":"<<(world.resource_files?world.resource_files->font_reads:0)
+        <<",\"room_audio_probes\":"<<(world.resource_files?world.resource_files->audio_reads:0)
+        <<",\"vector_batches\":"<<frame.render.vector_batches<<",\"path_rebuilds\":"<<frame.render.path_rebuilds
+        <<",\"scene_copies\":"<<frame.render.scene_copies
         <<",\"draw_commands\":"<<world.draw_count<<",\"draw_capacity\":"<<world.draws.size()
         <<",\"lua_bytes\":"<<script.memory_used<<",\"resident_bytes\":";
     optional(memory.resident); output_<<",\"peak_resident_bytes\":"; optional(memory.peak_resident);

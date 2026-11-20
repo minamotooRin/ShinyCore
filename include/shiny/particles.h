@@ -7,14 +7,14 @@
 #include <array>
 #include <span>
 
+inline constexpr std::uint16_t SC_NO_RESOURCE=UINT16_MAX;
 struct ScParticleKey { float time{},size{2}; std::uint32_t color{0xffffffff}; };
 struct ScParticleEmitter {
     float speed_min{30},speed_max{30},life_min{1},life_max{1};
     float angle_min{},angle_max{6.283185307f},gravity{.15f};
     std::array<ScParticleKey,8> curve{{{0,2,0xffffffff},{1,0,0xffffff00}}};
     std::size_t keys{2};
-    // 128 means untextured; image resource indices are 0..127.
-    std::uint16_t image{128};
+    std::uint16_t image{SC_NO_RESOURCE};
     int x{},y{},w{},h{};
     bool additive{};
 };

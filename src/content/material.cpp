@@ -62,7 +62,7 @@ std::string sc_shader_source(const std::string& root,const std::string& relative
 ScResult<ScMaterialId> ScMaterials::create(const ScWorld& world,const std::string& root,const ScValue& spec) {
     try {
         const auto& fields=object(spec);
-        for(const auto& [name,v]:fields) if(name!="shader"&&name!="uniforms"&&name!="postprocess") throw std::runtime_error("unknown material field: "+name);
+        for(const auto& [name,v]:fields) if(name!="shader"&&name!="uniforms"&&name!="postprocess"&&name!="scene_read") throw std::runtime_error("unknown material field: "+name);
         const auto* shader=spec.get("shader"); if(!shader) throw std::runtime_error("material.shader is required");
         size_t slot=0; while(slot<slots_.size()&&(slots_[slot].id||!generations_[slot])) ++slot;
         if(slot==slots_.size()) throw std::runtime_error("material capacity exhausted (64)");
@@ -71,6 +71,11 @@ ScResult<ScMaterialId> ScMaterials::create(const ScWorld& world,const std::strin
             const auto* flag=std::get_if<bool>(&post_flag->data);
             if(!flag) throw std::runtime_error("material.postprocess requires boolean");
             material.postprocess=*flag;
+        }
+        if(const auto* field=spec.get("scene_read")) {
+            const auto* flag=std::get_if<bool>(&field->data);
+            if(!flag||(material.postprocess&&*flag)) throw std::runtime_error("scene_read requires a surface material and a boolean");
+            material.scene_read=*flag;
         }
         material.source=sc_shader_source(root,material.shader);
         if(const auto* uniforms=spec.get("uniforms")) {
@@ -92,7 +97,7 @@ ScResult<ScMaterialId> ScMaterials::create(const ScWorld& world,const std::strin
                 else if(label=="bool") uniform.type=ScUniformType::boolean;
                 else if(label=="texture") {
                     uniform.type=ScUniformType::texture;
-                    if(++textures>(material.postprocess?3u:4u)) throw std::runtime_error("material texture capacity exhausted (image: 4, postprocess: 3)");
+                    if(++textures>(material.postprocess||material.scene_read?3u:4u)) throw std::runtime_error("material texture capacity exhausted (4 normally, 3 with scene_read or postprocess)");
                 }
                 else throw std::runtime_error("unsupported uniform type: "+name);
                 uniform_value(world,uniform,*value);
@@ -146,7 +151,7 @@ ScResult<void> ScMaterials::bind_entity(const ScWorld& world,std::uint64_t entit
     if(slot>=entities_.size()) return std::unexpected("material entity binding capacity exceeded");
     if(id&&*id) {
         const auto* material=find(*id);
-        if(!material||material->postprocess) return std::unexpected("entity binding requires a live surface material");
+        if(!material||material->postprocess||material->scene_read) return std::unexpected("entity binding requires a live surface material");
     }
     entities_[slot]=id?EntityBinding{entity,*id}:EntityBinding{}; return {};
 }
@@ -156,7 +161,7 @@ ScResult<void> ScMaterials::bind_image(const ScWorld& world,std::string_view nam
     if(!image) return std::unexpected("material binding requires a declared image resource");
     if(id) {
         const auto* material=find(id);
-        if(!material||material->postprocess) return std::unexpected("image binding requires a live surface material");
+        if(!material||material->postprocess||material->scene_read) return std::unexpected("image binding requires a live surface material");
     }
     std::size_t at=0; while(at<image_count_&&images_[at].path!=image->path) ++at;
     if(!id) {

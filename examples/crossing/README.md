@@ -27,7 +27,7 @@ switch prompt. `guide.lua` reads campaign data without changing puzzle or save r
 
 Three distinct rooms share `game.lua` and plain authored data in `levels.lua`:
 
-- **Aqueduct:** collect two lights, use the lever, cross the gap on the moving ferry.
+- **Aqueduct:** collect two lights, use the lever, cross the gap on the moving ferry. A compound vector path draws the stone arches. The ferry drives a ribbon wake, with local background refraction in builds with materials.
 - **Old Mill:** push the crate onto the amber plate and climb the physical ramp.
 - **Signal Tower:** operate WEST, EAST, CENTER in that order; a wrong switch resets
   the sequence (WEST starts a fresh attempt).

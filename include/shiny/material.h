@@ -17,7 +17,7 @@ struct ScUniform {
 };
 struct ScMaterial {
     ScMaterialId id{};
-    bool postprocess{};
+    bool postprocess{},scene_read{};
     std::uint64_t revision{1},compiled_revision{},attempted_revision{};
     std::string shader,source,error;
     std::array<ScUniform,32> uniforms{};
@@ -60,6 +60,7 @@ public:
     std::size_t image_bindings() const noexcept { return image_count_; }
     ScMaterial* find(ScMaterialId) noexcept;
     std::span<ScMaterial> entries() noexcept { return slots_; }
+    std::span<const ScMaterial> entries() const noexcept { return slots_; }
     std::size_t size() const noexcept;
 };
 // Throws a contextual content error; reads at most 64 KiB and rejects empty/NUL sources.

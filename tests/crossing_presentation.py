@@ -15,8 +15,8 @@ local a=V.player();local ground={grounded=true,vy=0}
 local frame,left=V.animate(a,ground,-1,0);assert(frame==1 and left)
 frame,left=V.animate(a,ground,0,.1);assert(frame==0 and left and a.clock.name=='idle')
 frame,left=V.animate(a,ground,1,.125);assert(frame==2 and not left)
-frame,left=V.animate(a,ground,0,.01,true);assert(frame==2 and a.clock.name=='rise')
-frame,left=V.animate(a,{grounded=false,vy=30},0,1);assert(frame==3 and a.clock.name=='fall')
+local sprite;frame,left,sprite=V.animate(a,ground,0,.01,true);assert(sprite=='keeper_air' and frame==0 and a.clock.name=='rise')
+frame,left,sprite=V.animate(a,{grounded=false,vy=30},0,1);assert(sprite=='keeper_air' and frame==1 and a.clock.name=='fall')
 assert(a.clock.done);frame=V.animate(a,ground,0,0);assert(frame==0)
 local c=C.new();local stage=c.stages[1]
 local _,state=V.control(1,stage,1);assert(state=='locked')

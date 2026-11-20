@@ -186,14 +186,18 @@ ScValue sc_script_images_contracts() {
 bool sc_script_images_validate(ScScript& s) {
 #ifdef SC_HAS_STREAMING
     const auto& world=*s.world;
-    std::bitset<128> missing;
-    for(std::size_t i=0;i<world.resources.size();++i) if(world.resources[i].streamed) {
+    auto& missing=s.missing_images;
+    missing.resize(world.resources.size());
+    bool any=false;
+    for(std::size_t i=0;i<world.resources.size();++i) {
+        missing[i]=false;
+        if(!world.resources[i].streamed) continue;
         char path[SC_PATH_MAX*2]; std::snprintf(path,sizeof path,"%s/%s",s.root,world.resources[i].path.c_str());
-        if(!s.images||!s.images->path(path)) missing.set(i);
+        if(!s.images||!s.images->path(path)) { missing[i]=true; any=true; }
     }
-    if(missing.none()) return true;
+    if(!any) return true;
     const auto unavailable=[&](std::size_t index) {
-        if(index>=world.resources.size()||!missing.test(index)) return false;
+        if(index>=world.resources.size()||!missing[index]) return false;
         std::snprintf(s.error,sizeof s.error,"streamed image is not committed: %s",world.resources[index].name.c_str()); return true;
     };
     const auto path_missing=[&](std::string_view path) {

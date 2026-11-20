@@ -105,7 +105,7 @@ void information(ScScript& s,const ScMaterial& material) {
         }
     }
     s.scratch=V{V::Object{{"shader",V{material.shader}},{"revision",V{double(material.revision)}},
-        {"postprocess",V{material.postprocess}},
+        {"postprocess",V{material.postprocess}},{"scene_read",V{material.scene_read}},
         {"compiled_revision",V{double(material.compiled_revision)}},{"error",V{material.error}},
         {"status",V{std::string(material.attempted_revision<material.revision?"pending":material.error.empty()?"ready":"failed")}},
         {"uniforms",V{std::move(values)}}}};
@@ -158,7 +158,7 @@ constexpr ScLuaParameter set_parameters[]={handle_parameters[0],
 constexpr ScLuaParameter post_parameters[]={{"passes","integer[]",true,"Dense array of 0..4 live postprocess material handles."},
     {"budget_bytes","integer|nil",false,"0..1073741824 bytes; omitted/nil retains the current budget (initially 64 MiB).",nullptr,0,1073741824}};
 const ScLuaContract post_contract{post_parameters,nullptr,ScLuaPhases::mutate,"0..4 passes; default 64 MiB color-target budget; at most 1 GiB",nullptr,"materials"};
-const ScLuaContract create_contract{create_parameters,"integer",ScLuaPhases::mutate,"64 materials; 32 uniforms; auxiliary textures: image 4, postprocess 3",nullptr,"materials"};
+const ScLuaContract create_contract{create_parameters,"integer",ScLuaPhases::mutate,"64 materials; 32 uniforms; 4 auxiliary textures, or 3 with scene_read or postprocess",nullptr,"materials"};
 const ScLuaContract handle_contract{handle_parameters,nullptr,ScLuaPhases::mutate,nullptr,nullptr,"materials"};
 const ScLuaContract set_contract{set_parameters,nullptr,ScLuaPhases::mutate,nullptr,nullptr,"materials"};
 const ScLuaContract info_contract{handle_parameters,"ScMaterialInfo",ScLuaPhases::read,nullptr,nullptr,"materials"};
@@ -175,7 +175,7 @@ const ScLuaApi api[]={
     {"bind_image",sc_lua_guard<bind_image>,"bind_image(image,material)","Bind a default surface material to a declared image path, shared by images, sprites, tiles, atlas projectiles and textured particles. 0 clears. Aliases of one path share the binding. Create a material first.",&image_binding_contract},
     {"entity_material",sc_lua_guard<entity_material>,"entity_material(entity) -> id","Read the effective entity material: override, image default, then builtin (0). The entity must be alive.",&entity_query_contract},
     {"image_material",sc_lua_guard<image_material>,"image_material(image) -> id","Read a declared image's default material, or 0 for builtin rendering.",&image_query_contract},
-    {"create",sc_lua_guard<create>,"create{shader,uniforms?,postprocess?} -> id","Create a room material from a declared fragment shader; uniforms map names to {type,value}. postprocess defaults false; true reserves sc_scene/sc_resolution and permits 3 auxiliary textures.",&create_contract},
+    {"create",sc_lua_guard<create>,"create{shader,uniforms?,postprocess?,scene_read?} -> id","Create a room material from a declared fragment shader. Uniforms map names to {type,value}. Enabling scene_read or postprocess reserves sc_scene and sc_resolution and permits three auxiliary textures.",&create_contract},
     {"postprocess",sc_lua_guard<postprocess>,"postprocess(passes,budget_bytes?)","Atomically replace the bounded postprocess chain; empty clears it. Live postprocess=true handles required; referenced materials cannot be destroyed.",&post_contract},
     {"pipeline",sc_lua_guard<pipeline>,"pipeline() -> table","Read requested passes, target color-byte budget/allocation and presentation status. Headless chains stay pending.",&pipeline_contract},
     {"set",sc_lua_guard<set>,"set(id,values)","Atomically patch values of existing typed uniforms; types and names remain fixed.",&set_contract},
@@ -207,11 +207,13 @@ ScValue sc_script_material_contracts() {
         field("value","number|number[]|boolean|string",true,"Must match type: finite scalar/vector, int32, boolean or declared image name.")};
     V::Array spec_fields{field("shader","string",true,"Declared fragment shader resource name."),
         field("uniforms","table<string,ScMaterialUniformSpec>",false,"At most 32 named definitions; omitted uses an empty map."),
+        field("scene_read","boolean",false,"World vector surface samples the background before the first visible refractor."),
         field("postprocess","boolean",false,"True reserves sc_scene/sc_resolution and limits auxiliary textures to three.")};
     std::get<V::Object>(spec_fields[1].data).emplace("default",V{V::Object{}});
-    std::get<V::Object>(spec_fields[2].data).emplace("default",V{false});
+    for(auto& f:spec_fields) if(f.get("type")->text()=="boolean")
+        std::get<V::Object>(f.data).emplace("default",V{false});
     V::Array info_fields{readonly("shader","string","Project-relative shader path."),
-        readonly("revision","integer","Requested source revision."),readonly("postprocess","boolean","Whether this is a postprocess material."),
+        readonly("scene_read","boolean","Samples the world background."),readonly("revision","integer","Requested source revision."),readonly("postprocess","boolean","Whether this is a postprocess material."),
         readonly("compiled_revision","integer","Last successfully compiled GPU revision; zero in headless mode."),
         readonly("error","string","Last GPU compile/link error, or empty."),
         readonly("status","'pending'|'ready'|'failed'","Current GPU publication status."),
@@ -234,7 +236,7 @@ ScValue sc_script_material_contracts() {
         {"ScMaterialUniformSpec",record(std::move(uniform_fields),V::Array{
             V{std::string("Plain object with exactly type and value. Vectors have 2..4 exact numeric elements; numbers are finite within +/-1000000.")}},true)},
         {"ScMaterialSpec",record(std::move(spec_fields),V::Array{
-            V{std::string("Plain object. Uniform names are 1..63 byte GLSL identifiers, excluding reserved names; at most four surface or three postprocess textures.")}},true)},
+            V{std::string("Plain object. Uniform names are 1..63 byte GLSL identifiers, excluding reserved names; four auxiliary textures, or three with scene_read or postprocess.")}},true)},
         {"ScMaterialInfo",record(std::move(info_fields),{})},
         {"ScMaterialCapacity",record(std::move(capacity_fields),{})},
         {"ScPostprocessPipeline",record(std::move(pipeline_fields),{})}}};

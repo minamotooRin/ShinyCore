@@ -170,7 +170,15 @@ void sc_script_project_load(lua_State* L) {
         if(!std::holds_alternative<ScValue::Object>(project->data)) throw std::runtime_error("project must return a data table");
         for(const auto& [name,value]:std::get<ScValue::Object>(project->data)) {
             (void)value;
-            if(name!="id"&&name!="entry"&&name!="rooms"&&name!="resources"&&name!="data_version"&&name!="limits"&&name!="modules"&&name!="display"&&name!="stream_indexes") throw std::runtime_error("unknown project field: "+name);
+            if(name!="id"&&name!="entry"&&name!="rooms"&&name!="resources"&&name!="data_version"&&name!="limits"&&name!="modules"&&name!="display"&&name!="render"&&name!="stream_indexes") throw std::runtime_error("unknown project field: "+name);
+        }
+        if(auto render=project->get("render")) {
+            const auto* resolution=render->get("resolution");
+            if(!resolution||std::get<ScValue::Object>(render->data).size()!=1||
+               (resolution->text()!="native"&&resolution->text()!="pixel"))
+                throw std::runtime_error("project.render expects resolution='pixel' or 'native'");
+            s->world->native_resolution=resolution->text()=="native";
+            s->world->camera.pixel_snap=!s->world->native_resolution;
         }
         if(auto id=project->get("id")) {
             auto name=id->text();
@@ -279,7 +287,7 @@ ScValue sc_script_data_contracts() {
             field("stream","boolean",false,"Image-only; requires streaming and a PNG image.",V{false}),
             field("size","integer",false,"Font rasterization height in pixels.",V{16.0},1,128),
             field("characters","string",false,"Font-only optional preloaded repertoire; other glyphs load on demand.")},
-            "Plain resource table; unknown fields rejected. size/characters apply only to fonts; stream only to images. At most 128 named declarations.")},
+            "Plain resource table; unknown fields rejected. size/characters apply only to fonts; stream only to images. Aliases share file metadata; residency budgets apply to physical assets.")},
         {"ScProjectLimits",type({
             field("entities","integer",false,"Ordinary entity slots; zero is invalid.",V{double(SC_MAX_ENTITIES)},1,65536),
             field("identities","integer",false,"Persistent object ID slots; zero disables lookup.",V{double(SC_MAX_IDENTITIES)},0,65536),
@@ -293,10 +301,11 @@ ScValue sc_script_data_contracts() {
             field("id","string",false,"Stable 1..128 byte ASCII letters, digits, dot, underscore or hyphen; dot-only . and .. are invalid. Required for saves."),
             field("entry","string",false,"Project-relative .lua entry path, shorter than 512 bytes.",V{std::string("main.lua")}),
             field("rooms","string[]",false,"Up to 256 project-relative .lua paths checked by --check-all."),
-            field("resources","table<string,ScResource>",false,"At most 128 named resource declarations."),
+            field("resources","table<string,ScResource>",false,"Named resources; aliases may share a project-relative file."),
             field("data_version","integer",false,"Positive save data version; old versions are not accepted.",V{1.0}),
             field("limits","ScProjectLimits",false,"Room capacities, allocated at project load."),
             field("modules","string[]",false,"Up to 32 required build capabilities reported by --api."),
+            field("render","{resolution:'pixel'|'native'}",false,"World render target resolution. Defaults to pixel."),
             field("display","ScSettingsPatch",false,"Application defaults; valid persisted preferences take precedence."),
             field("stream_indexes","table<string,string>",false,"At most 256 room .lua path to built map .json index mappings; requires streaming.")},
             "Optional project.lua returns a plain data table, not callbacks; unknown fields rejected. Relative paths cannot escape the project.")}

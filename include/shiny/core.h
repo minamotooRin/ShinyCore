@@ -2,6 +2,7 @@
 #define SHINY_CORE_H
 
 #include "shiny/input.h"
+#include "shiny/vector.h"
 #include "shiny/camera.h"
 #include "shiny/presentation.h"
 #include "shiny/identity.h"
@@ -68,9 +69,10 @@ struct ScPhysics;
 struct ScPhysicsDeleter { void operator()(ScPhysics*) const noexcept; };
 
 struct ScTone { float frequency{}, duration{}, volume{}; };
-enum ScDrawKind { SC_DRAW_RECT, SC_DRAW_CIRCLE, SC_DRAW_TEXT, SC_DRAW_CLIP, SC_DRAW_UNCLIP, SC_DRAW_IMAGE };
+enum ScDrawKind { SC_DRAW_RECT, SC_DRAW_CIRCLE, SC_DRAW_TEXT, SC_DRAW_CLIP, SC_DRAW_UNCLIP, SC_DRAW_IMAGE, SC_DRAW_VECTOR };
 struct ScDraw {
     std::uint64_t material{};
+    std::size_t vector_index{};
     bool default_material{true};
     ScDrawKind kind{SC_DRAW_RECT};
     float x{}, y{}, w{}, h{};
@@ -124,6 +126,13 @@ struct ScTerrainShape {
     bool operator==(const ScTerrainShape&) const = default;
 };
 struct ScGlyph { int codepoint{},advance{}; };
+struct ScAssetFile {
+    std::vector<unsigned char> font_bytes;
+    int width{},height{};
+    float duration{};
+    mutable bool audio_verified{}; // Native decoder preflight, shared by aliases of this file revision.
+};
+class ScResourceFiles;
 struct ScResource {
     std::string name,type,path,characters;
     int size{16};
@@ -131,11 +140,14 @@ struct ScResource {
     bool streamed{}; // Explicit PNG residency through sc.images; optional streaming module.
     float duration{};
     mutable std::vector<ScGlyph> glyphs;
-    std::vector<unsigned char> font_bytes;
+    std::shared_ptr<const ScAssetFile> file;
+    std::span<const unsigned char> font_data() const { return file?std::span(file->font_bytes):std::span<const unsigned char>{}; }
 };
 class ScProjectiles;
 struct ScProjectilesDeleter { void operator()(ScProjectiles*) const noexcept; };
 struct ScWorld {
+    bool native_resolution{};
+    std::unique_ptr<ScVectors> vectors;
     std::unique_ptr<ScPresentation> presentation;
     std::unique_ptr<ScIdentities> identities = std::make_unique<ScIdentities>(SC_MAX_IDENTITIES);
     std::unique_ptr<ScProjectiles,ScProjectilesDeleter> projectiles;
@@ -169,6 +181,7 @@ struct ScWorld {
     std::vector<ScTerrainShape> terrain_shapes;
     std::uint64_t terrain_revision{};
     std::vector<ScResource> resources;
+    std::shared_ptr<const ScResourceFiles> resource_files;
 
 };
 

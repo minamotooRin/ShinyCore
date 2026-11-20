@@ -63,6 +63,7 @@ public:
     ScContentLoader* content_loader=nullptr; // Application outlives room and candidate.
     ScImageCache* image_cache=nullptr;
     std::unique_ptr<ScRoomImages> images;
+    std::vector<bool> missing_images; // Reused by frame validation; indexed by declaration.
     std::uint64_t initial_images{}; // Host-owned preparation; never exposed as a Lua request.
     std::unique_ptr<ScStream> stream;
     std::string preloaded_index_path; // Declared room index, supplied before init by the host.

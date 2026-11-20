@@ -48,7 +48,10 @@ between scene-table loading and `init`, then consume the parsed index in `sc.str
 Undeclared indexes still open synchronously.
 See [save lifetimes](runtime/chunk-saves.md) and [world coordination](content/stream-world.md).
 
-The pixel scene uses the authored render resolution. Unlayered screen/UI commands
+`project.render.resolution` selects the authored pixel grid or the native viewport
+for world, lighting and postprocess targets. Both use the same logical coordinates.
+[Vector paths and strips](presentation/vector.md) join the world draw order and may
+sample a shared scene snapshot for local effects. Unlayered screen/UI commands
 compose afterward at native window resolution, with the same logical coordinates,
 ordering and viewport clips. TTF/OTF glyph pages use the displayed pixel size while
 layout retains shared headless metrics; raster variants are dropped when viewport
@@ -201,7 +204,7 @@ isolated drafts, committed only after successful preparation; persistent music k
 its ID and position. The native backend decodes sounds and streams music; device
 playback timing is not an exact simulation clock. See [audio ownership](presentation/audio.md).
 
-Rendering uses scene/light/composite targets, integer scaling, nearest-neighbor textures, layers and particles. Tiled layers interleave with entity layers; custom world drawing follows entities and screen drawing follows lighting. The lightweight renderer uses ASCII-grid shadows; optional [advanced lighting](presentation/lighting.md) uses committed map and entity geometry with sampled soft shadows. Default sc.message/debug text uses the ASCII font; multilingual authored UI uses sc.text.
+Rendering uses scene/light/composite targets, nearest-neighbor sprite textures, layers and particles. Pixel projects use integer scaling when the viewport permits. Tiled layers interleave with entity layers; custom world drawing follows entities and screen drawing follows lighting. The lightweight renderer uses ASCII-grid shadows; optional [advanced lighting](presentation/lighting.md) uses committed map and entity geometry with sampled soft shadows. Default sc.message/debug text uses the ASCII font; multilingual authored UI uses sc.text.
 
 Optional ENet transport remains separate from the solver and game protocol; see networking.md. Current acceptance limits are recorded in the [closeout audit](acceptance-audit-20260928.md); sanitizer evidence is in [sanitizer verification](guides/sanitizer-verification.md).
 

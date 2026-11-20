@@ -60,13 +60,6 @@ function View.world(index,level,stage,platform,crate,gate,controls)
             sc.rect(x+7,189,1,2,colors.sprig)
         end
     end
-    if level.gap then
-        local phase=math.floor(stage.time*8)
-        for i=0,3 do
-            local x=level.gap[1]+8+(i*23+phase*3)%(level.gap[2]-level.gap[1]-24)
-            sc.rect(x,183+i%2*4,12,1,"#92CDE2AA")
-        end
-    end
     for _,ledge in ipairs(level.ledges) do
         local x,y,w=ledge[1],ledge[2],ledge[3]
         sc.rect(x+2,y+1,w-4,1,colors.light)

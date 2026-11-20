@@ -15,6 +15,7 @@ struct ScRenderProfile {
     double submit_ms{}, present_ms{}, poll_ms{}, capture_ms{};
     std::array<ScGpuSample,8> gpu{};
     std::size_t gpu_count{};
+    unsigned vector_batches{},path_rebuilds{},scene_copies{};
     bool gpu_issued{};
 };
 

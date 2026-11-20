@@ -5,6 +5,7 @@ ShinyCore sources and original LANTERN assets are MIT licensed. Dependencies are
 | Dependency | Version | Source | Notice |
 | --- | --- | --- | --- |
 | Lua | 5.4.9 | https://www.lua.org/ftp/lua-5.4.9.tar.gz | [MIT](licenses/lua.txt) |
+| libtess2 | 8dbd6483 | https://github.com/memononen/libtess2 | [SGI Free Software License B](licenses/libtess2.txt) |
 | Box2D | 3.1.1 | https://github.com/erincatto/box2d/tree/v3.1.1 | [MIT](licenses/box2d.txt) |
 | yyjson | 0.12.0 | https://github.com/ibireme/yyjson/tree/0.12.0 | [MIT](licenses/yyjson.txt) |
 | stb_truetype | header pinned from raylib 5.5 | https://github.com/raysan5/raylib/blob/5.5/src/external/stb_truetype.h | [MIT option](licenses/stb_truetype.txt) |

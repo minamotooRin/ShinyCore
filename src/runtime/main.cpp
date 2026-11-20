@@ -214,6 +214,7 @@ Result<RuntimeOwner> open_runtime(const Options& options,const char* entry,const
         runtime->world.epoch=previous->world->epoch+1;
     }
     if(previous) {
+        runtime->world.resource_files=previous->world->resource_files;
         runtime->world.input=previous->world->input; runtime->world.input.clear_edges();
         runtime->world.held=previous->world->held;
         runtime->script.audio_draft=previous->audio->room_candidate();

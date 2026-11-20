@@ -9,6 +9,8 @@
 #include "script_identity.h"
 #include "script_camera.h"
 #include "script_presentation.h"
+#include "script_vector.h"
+#include "script_fields.h"
 #include "script_projectiles.h"
 #include "script_application.h"
 #include "shiny/save.h"
@@ -159,7 +161,7 @@ bool sc_script_validate_path(const char *path) {
     }
 }
 
-static uint32_t color_at(lua_State *L, int index) {
+uint32_t color_at(lua_State *L, int index) {
     const char *color = string_at(L, index, 9, true);
     size_t length = std::strlen(color);
     if ((length != 7 && length != 9) || color[0] != '#')
@@ -177,7 +179,7 @@ static uint32_t color_at(lua_State *L, int index) {
     return length == 7 ? (value << 8) | 255u : value;
 }
 
-static void strict_keys(lua_State *L, int index, const char *const *allowed, const char *context) {
+void strict_keys(lua_State *L, int index, const char *const *allowed, const char *context) {
     luaL_checktype(L, index, LUA_TTABLE);
     index = lua_absindex(L, index);
     if (lua_getmetatable(L, index))
@@ -193,7 +195,7 @@ static void strict_keys(lua_State *L, int index, const char *const *allowed, con
     }
 }
 
-static size_t array_length(lua_State *L, int index, size_t maximum, const char *context) {
+size_t array_length(lua_State *L, int index, size_t maximum, const char *context) {
     luaL_checktype(L, index, LUA_TTABLE);
     index = lua_absindex(L, index);
     size_t length = lua_rawlen(L, index), count = 0;
@@ -210,13 +212,13 @@ static size_t array_length(lua_State *L, int index, size_t maximum, const char *
     return length;
 }
 
-static void float_field(lua_State *L, int index, const char *name, float *out, double min, double max) {
+void float_field(lua_State *L, int index, const char *name, float *out, double min, double max) {
     lua_getfield(L, index, name);
     if (!lua_isnil(L, -1)) *out = number_at(L, -1, min, max,name);
     lua_pop(L, 1);
 }
 
-static void int_field(lua_State *L, int index, const char *name, int *out, int min, int max) {
+void int_field(lua_State *L, int index, const char *name, int *out, int min, int max) {
     lua_getfield(L, index, name);
     if (!lua_isnil(L, -1)) *out = static_cast<int>(integer_at(L, -1, min, max,name));
     lua_pop(L, 1);
@@ -240,7 +242,7 @@ static void string_field(lua_State *L, int index, const char *name, char *out, s
     lua_pop(L, 1);
 }
 
-static void color_field(lua_State *L, int index, const char *name, uint32_t *out) {
+void color_field(lua_State *L, int index, const char *name, uint32_t *out) {
     lua_getfield(L, index, name);
     if (!lua_isnil(L, -1)) *out = color_at(L, -1);
     lua_pop(L, 1);
@@ -670,8 +672,10 @@ static int api_image(lua_State* L) {
             else {
                 draw.material=static_cast<ScMaterialId>(integer_at(L,-1,1,static_cast<lua_Integer>(SC_ID_MAX)));
                 auto* materials=script_of(L)->materials.get();
-                if(!materials||!materials->find(draw.material)) return luaL_error(L,"stale material handle in image options");
-                if(materials->find(draw.material)->postprocess) return luaL_error(L,"postprocess materials cannot draw individual images");
+                const auto* material=materials?materials->find(draw.material):nullptr;
+                if(!material) return luaL_error(L,"stale material handle in image options");
+                if(material->scene_read) return luaL_error(L,"scene_read requires a world vector surface");
+                if(material->postprocess) return luaL_error(L,"postprocess materials cannot draw individual images");
             }
 #else
             return luaL_error(L,"image material requires SHINY_ADVANCED_RENDER=ON");
@@ -997,6 +1001,7 @@ static int bootstrap(lua_State *L) {
     sc_script_identity_register(L);
     sc_script_camera_register(L);
     sc_script_presentation_register(L);
+    sc_script_vector_register(L);
     lua_setglobal(L, "sc");
     sc_script_project_load(L);
     ScScript *script = script_of(L);
@@ -1200,6 +1205,7 @@ bool sc_script_ui_update(ScScript* script,float dt,const ScDeviceInput& input) {
 bool sc_script_draw(ScScript *script, float alpha) {
     if (!script || !script->world) return false;
     script->world->draw_count = 0;
+    if(script->world->vectors) script->world->vectors->begin_frame();
 #ifdef SC_HAS_ADVANCED_RENDER
     script->lighting.point_count=0;
 #endif
@@ -1253,7 +1259,7 @@ void sc_script_describe(void) {
 #endif
     std::printf("\"save\":{\"format\":%d,\"index_bytes\":%zu,\"chunk_bytes\":%zu,\"chunks\":%zu,\"world_bytes\":%zu},",
         SC_SAVE_FORMAT,SC_SAVE_BYTES,SC_STATE_BYTES,SC_SAVE_CHUNKS,SC_SAVE_WORLD_BYTES);
-    std::printf("\"project_fields\":[\"id\",\"entry\",\"rooms\",\"resources\",\"data_version\",\"limits\",\"modules\",\"display\",\"stream_indexes\"],");
+    std::printf("\"project_fields\":[\"id\",\"entry\",\"rooms\",\"resources\",\"data_version\",\"limits\",\"modules\",\"display\",\"render\",\"stream_indexes\"],");
     std::printf("\"scene_fields\":[\"title\",\"width\",\"height\",\"gravity\",\"ambient\",\"map\",\"entities\",\"preload_images\",\"init\",\"update\",\"draw\",\"ui_update\"],");
     std::printf("\"entity_fields\":[");
     for (size_t i=0; SC_ENTITY_KEYS[i]; ++i) std::printf("%s\"%s\"",i?",":"",SC_ENTITY_KEYS[i]);
@@ -1292,6 +1298,8 @@ void sc_script_describe(void) {
     auto stream_types=sc_script_stream_contracts();
     type_fields.merge(std::get<ScValue::Object>(stream_types.data));
 #endif
+    auto vector_types=sc_script_vector_contracts();
+    type_fields.merge(std::get<ScValue::Object>(vector_types.data));
     auto save_types=sc_script_save_contracts();
     type_fields.merge(std::get<ScValue::Object>(save_types.data));
     auto image_types=sc_script_images_contracts();
@@ -1321,5 +1329,6 @@ void sc_script_describe(void) {
     sc_script_identity_describe();
     sc_script_camera_describe();
     sc_script_presentation_describe();
+    sc_script_vector_describe();
     std::printf("]}\n");
 }

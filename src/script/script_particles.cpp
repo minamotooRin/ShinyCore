@@ -50,7 +50,7 @@ int define(lua_State* L) {
                         throw std::invalid_argument("emitter.texture: region exceeds PNG dimensions");
                     spec.image=static_cast<std::uint16_t>(i); break;
                 }
-                if(spec.image==128) throw std::invalid_argument("emitter.texture: unknown image resource "+*resource);
+                if(spec.image==SC_NO_RESOURCE) throw std::invalid_argument("emitter.texture: unknown image resource "+*resource);
             } else if(key=="curve") {
                 const auto* curve=std::get_if<ScValue::Array>(&item.data);
                 if(!curve||curve->size()<2||curve->size()>8) throw std::invalid_argument("emitter.curve: expected 2..8 keys");

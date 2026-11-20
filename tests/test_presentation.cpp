@@ -8,7 +8,29 @@
 
 #define CHECK(c) do { if(!(c)) { std::fprintf(stderr,"presentation:%d: %s\n",__LINE__,#c); std::exit(1); } } while(false)
 bool near(float a,float b) { return std::abs(a-b)<.002f; }
+static void test_vector_winding() {
+    // An outline with a self-intersecting inner contour. Its two lobes wind
+    // in opposite directions, giving one hole with nonzero and two with evenodd.
+    const ScVectorOp commands[]={
+        {'M',{{{0,0}}}},{'L',{{{10,0}}}},{'L',{{{10,10}}}},{'L',{{{0,10}}}},{'Z'},
+        {'M',{{{2,2}}}},{'L',{{{8,8}}}},{'L',{{{2,8}}}},{'L',{{{8,2}}}},{'Z'}};
+    auto covered=[](const ScVectorMesh& mesh,ScVec2 p) {
+        auto side=[p](ScVec2 a,ScVec2 b) { return (b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x); };
+        for(std::size_t i=0;i<mesh.triangles.size();i+=3) {
+            const auto a=mesh.triangles[i].point,b=mesh.triangles[i+1].point,c=mesh.triangles[i+2].point;
+            if(side(a,b)<=0&&side(b,c)<=0&&side(c,a)<=0) return true;
+        }
+        return false;
+    };
+    const auto odd=sc_vector_mesh(commands,{.even_odd=true},1);
+    const auto nonzero=sc_vector_mesh(commands,{},1);
+    CHECK(covered(odd,{1,4})&&covered(nonzero,{1,4}));
+    CHECK(!covered(odd,{5,3})&&!covered(odd,{5,7}));
+    CHECK(!covered(nonzero,{5,3})&&covered(nonzero,{5,7}));
+}
+
 int main() {
+    test_vector_winding();
     auto owner=std::make_unique<ScWorld>(); auto& w=*owner;
     w.map.bounded=false; w.gravity=0; w.particles.configure(4);
     w.projectiles.reset(new ScProjectiles(4));

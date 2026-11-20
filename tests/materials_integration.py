@@ -25,12 +25,12 @@ with tempfile.TemporaryDirectory(prefix='shiny-material-') as directory:
         print('materials: disabled module rejected');raise SystemExit(0)
     types=api['types']
     spec={field['name']:field for field in types['ScMaterialSpec']['fields']}
-    assert set(spec)=={'shader','uniforms','postprocess'} and spec['postprocess']['default'] is False
+    assert set(spec)=={'shader','uniforms','postprocess','scene_read'} and spec['postprocess']['default'] is False and spec['scene_read']['default'] is False
     assert spec['uniforms']['type']=='table<string,ScMaterialUniformSpec>'
     assert spec['uniforms']['default']=={}
     assert {field['name'] for field in types['ScMaterialUniformSpec']['fields']}=={'type','value'}
     assert {field['name'] for field in types['ScMaterialInfo']['fields']}=={
-        'shader','revision','postprocess','compiled_revision','error','status','uniforms'}
+        'shader','revision','postprocess','scene_read','compiled_revision','error','status','uniforms'}
     assert all(field['readonly'] for field in types['ScMaterialCapacity']['fields'])
     functions={item['name']:item['contract'] for item in api['functions']}
     assert functions['sc.material.create']['parameters'][0]['type']=='ScMaterialSpec'

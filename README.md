@@ -32,6 +32,8 @@ ctest --test-dir build --output-on-failure
 
 Windows 可使用现代 MSVC、GCC/MinGW，或 LLVM-MinGW + Ninja。 Windows 运行目标为 10 1903 或更新版本；可执行文件内嵌 UTF-8 进程清单，命令行及文件路径支持中文等 Unicode 字符。Visual Studio 多配置构建使用 `cmake --build build --config Release`，程序在 `build/Release/shiny.exe`。更换编译器时使用新的构建目录。Linux 图形构建需要 GLFW 对应的 OpenGL/X11 开发库，CI 提供安装配置。
 
+基础渲染支持缓存矢量路径和逐帧更新的三角条带。项目可以选择像素画布或原生分辨率，高级材质可读取当前场景来绘制局部折射。见[矢量绘制与水渠示例](docs/presentation/vector.md)。
+
 也可使用 Ninja 预设：`cmake --preset lightweight`、`cmake --build --preset lightweight`、`ctest --preset lightweight`。另有 `full` 与 `headless` 预设。`full` 请求全部模块。高级渲染已提供独立的 [材质/片元着色器能力](docs/presentation/materials.md)及[最多四 pass 后处理链](docs/presentation/postprocess.md)，附 Bloom、调色、扭曲示例；[几何遮挡与软阴影](docs/presentation/lighting.md)已接入，[法线贴图](docs/presentation/normal-maps.md)已接入，已完成[定向原生视觉检查](docs/verification/systems/advanced-render.md)，完整 GPU 验收仍待完成；开发工具提供 `--debug-stdio` 协议，支持帧步进、Lua 行断点、步入/步过/步出及调用栈、局部变量和显式状态分页检查；并可用 `--debug-keys` 下的 F4 打开原生检查面板（Agent 可通过 panel 命令选择页面；已有隐藏截图检查，实体按键待验收），详见 [调试协议](docs/runtime/debug-stdio.md)。`--api` 报告构建模块，连接后的 ready 事件列出已实现命令。运行开发工具和测试需 Python 3.11+，图集构建和截图检查依赖 `python -m pip install -r tools/requirements.txt`；发行游戏不需要 Python。
 
 Windows 已使用 LLVM-MinGW 22.1.8 实测 ASan/UBSan；[检测结果与复现命令](docs/guides/sanitizer-verification.md)包含运行库 PATH 和遇错退出设置。

@@ -33,7 +33,7 @@ struct ScGpuMaterials::Program {
             if(!std::strcmp(name,"mvp")) continue;
             if(!std::strcmp(name,"texture0")&&type==GL_SAMPLER_2D&&size==1) continue;
             if(!std::strcmp(name,"colDiffuse")&&type==GL_FLOAT_VEC4&&size==1) continue;
-            if(source.postprocess&&size==1) {
+            if((source.postprocess||source.scene_read)&&size==1) {
                 if(!std::strcmp(name,"sc_scene")&&type==GL_SAMPLER_2D) { scene_location=glGetUniformLocation(id,name); continue; }
                 if(!std::strcmp(name,"sc_resolution")&&type==GL_FLOAT_VEC2) { resolution_location=glGetUniformLocation(id,name); continue; }
             }
@@ -88,7 +88,7 @@ bool ScGpuMaterials::begin(ScMaterialId id,Texture2D* (*texture)(const char*),Te
     if(!ready(id)) return false;
     const auto slot=id&65535;
     auto& program=*programs_[slot]; Shader shader=program.gpu.get();
-    if(program.postprocess&&!scene.id) return false;
+    if((program.postprocess||program.scene_location>=0)&&!scene.id) return false;
     BeginShaderMode(shader);
     for(size_t i=0;i<program.count;++i) {
         const auto& value=program.values[i];

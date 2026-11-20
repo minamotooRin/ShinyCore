@@ -481,6 +481,7 @@ also use the descriptions and [authoring annotations](api.lua).
 | Field | Type | Contract |
 | --- | --- | --- |
 | shader | string | Read-only. Project-relative shader path. |
+| scene_read | boolean | Read-only. Samples the world background. |
 | revision | integer | Read-only. Requested source revision. |
 | postprocess | boolean | Read-only. Whether this is a postprocess material. |
 | compiled_revision | integer | Read-only. Last successfully compiled GPU revision; zero in headless mode. |
@@ -495,9 +496,10 @@ also use the descriptions and [authoring annotations](api.lua).
 | --- | --- | --- |
 | shader | string | Declared fragment shader resource name. |
 | uniforms? | table<string,ScMaterialUniformSpec> | At most 32 named definitions; omitted uses an empty map. Default {}. |
+| scene_read? | boolean | World vector surface samples the background before the first visible refractor. Default false. |
 | postprocess? | boolean | True reserves sc_scene/sc_resolution and limits auxiliary textures to three. Default false. |
 
-- Plain object. Uniform names are 1..63 byte GLSL identifiers, excluding reserved names; at most four surface or three postprocess textures.
+- Plain object. Uniform names are 1..63 byte GLSL identifiers, excluding reserved names; four auxiliary textures, or three with scene_read or postprocess.
 
 ## ScMaterialUniformSpec
 
@@ -675,10 +677,11 @@ also use the descriptions and [authoring annotations](api.lua).
 | id? | string | Stable 1..128 byte ASCII letters, digits, dot, underscore or hyphen; dot-only . and .. are invalid. Required for saves. |
 | entry? | string | Project-relative .lua entry path, shorter than 512 bytes. Default "main.lua". |
 | rooms? | string[] | Up to 256 project-relative .lua paths checked by --check-all. |
-| resources? | table<string,ScResource> | At most 128 named resource declarations. |
+| resources? | table<string,ScResource> | Named resources; aliases may share a project-relative file. |
 | data_version? | integer | Positive save data version; old versions are not accepted. Default 1. |
 | limits? | ScProjectLimits | Room capacities, allocated at project load. |
 | modules? | string[] | Up to 32 required build capabilities reported by --api. |
+| render? | {resolution:'pixel'\|'native'} | World render target resolution. Defaults to pixel. |
 | display? | ScSettingsPatch | Application defaults; valid persisted preferences take precedence. |
 | stream_indexes? | table<string,string> | At most 256 room .lua path to built map .json index mappings; requires streaming. |
 
@@ -767,7 +770,7 @@ also use the descriptions and [authoring annotations](api.lua).
 | size? | integer | Font rasterization height in pixels. Range 1..128. Default 16. |
 | characters? | string | Font-only optional preloaded repertoire; other glyphs load on demand. |
 
-- Plain resource table; unknown fields rejected. size/characters apply only to fonts; stream only to images. At most 128 named declarations.
+- Plain resource table; unknown fields rejected. size/characters apply only to fonts; stream only to images. Aliases share file metadata; residency budgets apply to physical assets.
 
 ## ScSaveReadResult
 
@@ -903,6 +906,29 @@ also use the descriptions and [authoring annotations](api.lua).
 | align? | integer | 0 left, 1 center, 2 right. Range 0..2. Default 0. |
 
 - Plain table; unknown fields and metatables rejected. Nil/omitted option fields retain defaults.
+
+## ScVectorPaint
+
+| Field | Type | Contract |
+| --- | --- | --- |
+| x? | number | World origin X. |
+| y? | number | World origin Y. |
+| scale? | number | Uniform local scale, default one. |
+| angle? | number | Rotation in radians. |
+| layer? | integer | World layer; omitted draws after layered geometry. |
+| color? | ScColor | Multiplicative RGBA tint. |
+| material? | integer | Surface material from the advanced build. |
+
+
+## ScVectorStyle
+
+| Field | Type | Contract |
+| --- | --- | --- |
+| rule? | 'nonzero'\|'evenodd' | Compound fill rule, default nonzero. |
+| width? | number | Zero fills, positive width strokes in local units. |
+| cap? | 'butt'\|'round' | Open stroke end, default butt. |
+| join? | 'bevel'\|'round' | Stroke corner, default bevel. |
+
 
 ## ScVolume
 
@@ -1104,6 +1130,10 @@ also use the descriptions and [authoring annotations](api.lua).
 | sc.tile | x: integer, y: integer, tile?: ScTile | ScTile | load, init, update, draw, ui_update; tile supplied (including nil): load, init, update |
 | sc.time |  | number | load, init, update, draw, ui_update |
 | sc.tone | frequency: number, duration?: number = 0.1, volume?: number = 0.2 | none | load, init, update |
+| sc.vector.create | commands: table[], style?: ScVectorStyle | integer | load, init, update |
+| sc.vector.draw | path: integer, paint?: ScVectorPaint | none | draw |
+| sc.vector.release | path: integer | none | load, init, update |
+| sc.vector.strip | edges: table[], paint?: ScVectorPaint | none | draw |
 | session:close |  | none | load, init, update |
 | session:disconnect | peer: integer, reason?: integer\|nil = 0 | boolean\|nil, string\|nil | load, init, update |
 | session:flush |  | boolean\|nil, string\|nil | load, init, update |

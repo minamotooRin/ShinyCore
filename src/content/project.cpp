@@ -1,4 +1,5 @@
 #include "shiny/project.h"
+#include "resource_files.h"
 #include "shiny/text.h"
 #include "shiny/physics.h"
 #include "shiny/navigation.h"
@@ -34,50 +35,6 @@ int integer(const ScValue& v,int lo,int hi) {
     return static_cast<int>(*p);
 }
 const ScValue::Array& array(const ScValue& v) { auto p=std::get_if<ScValue::Array>(&v.data); if(!p) throw std::runtime_error("expected array"); return *p; }
-float audio_duration(const std::string& path,bool music) {
-    std::ifstream input(path,std::ios::binary|std::ios::ate);
-    auto length=input.tellg(); if(length<12||length>128*1024*1024) throw std::runtime_error("invalid audio file size: "+path);
-    std::vector<unsigned char> bytes(static_cast<size_t>(length)); input.seekg(0);
-    if(!input.read(reinterpret_cast<char*>(bytes.data()),length)) throw std::runtime_error("cannot read audio: "+path);
-    auto u32=[&](size_t offset) { if(offset+4>bytes.size()) throw std::runtime_error("truncated audio header"); return static_cast<uint32_t>(bytes[offset])|(static_cast<uint32_t>(bytes[offset+1])<<8)|(static_cast<uint32_t>(bytes[offset+2])<<16)|(static_cast<uint32_t>(bytes[offset+3])<<24); };
-    if(!music) {
-        if(std::memcmp(bytes.data(),"RIFF",4)||std::memcmp(bytes.data()+8,"WAVE",4)) throw std::runtime_error("sound requires WAV: "+path);
-        uint32_t rate=0,data=0;
-        for(size_t at=12;at+8<=bytes.size();) {
-            uint32_t size=u32(at+4); if(size>bytes.size()-at-8) throw std::runtime_error("truncated WAV chunk");
-            if(!std::memcmp(bytes.data()+at,"fmt ",4)) {
-                if(size<16) throw std::runtime_error("invalid WAV format");
-                unsigned format=bytes[at+8]|(static_cast<unsigned>(bytes[at+9])<<8);
-                unsigned channels=bytes[at+10]|(static_cast<unsigned>(bytes[at+11])<<8);
-                unsigned bits=bytes[at+22]|(static_cast<unsigned>(bytes[at+23])<<8);
-                uint32_t samples=u32(at+12); rate=u32(at+16);
-                if(channels<1||channels>2||samples<8000||samples>192000||
-                    (format!=1&&format!=3)||(format==3&&bits!=32)||
-                    (bits!=8&&bits!=16&&bits!=24&&bits!=32)||rate!=samples*channels*(bits/8))
-                    throw std::runtime_error("WAV requires mono/stereo PCM8/16/24/32 or float32, 8..192 kHz");
-            }
-            if(!std::memcmp(bytes.data()+at,"data",4)) data=size;
-            at+=8+static_cast<size_t>(size)+(size&1);
-        }
-        if(!rate||!data) throw std::runtime_error("WAV needs format and sample data");
-        return static_cast<float>(data)/static_cast<float>(rate);
-    }
-    uint32_t rate=0; uint64_t granule=0;
-    for(size_t at=0;at<bytes.size();) {
-        if(at+27>bytes.size()||std::memcmp(bytes.data()+at,"OggS",4)||bytes[at+4]!=0) throw std::runtime_error("music requires Ogg Vorbis pages");
-        uint64_t time=static_cast<uint64_t>(u32(at+6))|(static_cast<uint64_t>(u32(at+10))<<32);
-        if(time!=UINT64_MAX) granule=std::max(granule,time);
-        size_t count=bytes[at+26],size=0;
-        if(at+27+count>bytes.size()) throw std::runtime_error("truncated Ogg page");
-        for(size_t j=0;j<count;++j) size+=bytes[at+27+j];
-        size_t start=at+27+count;
-        if(start+size>bytes.size()) throw std::runtime_error("truncated Ogg payload");
-        if(!rate&&size>=16&&bytes[start]==1&&!std::memcmp(bytes.data()+start+1,"vorbis",6)) rate=u32(start+12);
-        at=start+size;
-    }
-    if(!rate||!granule) throw std::runtime_error("missing Ogg Vorbis duration");
-    return static_cast<float>(static_cast<double>(granule)/rate);
-}
 std::string relative(const std::string& base,const std::string& input) {
     if(input.empty()||input.find('\0')!=std::string::npos||input.find_first_of("\\:")!=std::string::npos) throw std::runtime_error("invalid asset path: "+input);
     auto path=(std::filesystem::path(base).parent_path()/input).lexically_normal();
@@ -319,9 +276,10 @@ ScResult<ScValue> sc_project_map(ScWorld* w,const std::string& root,const std::s
 }
 ScResult<void> sc_project_resources(ScWorld* w,const ScValue& project,const std::string& root) {
     try {
-        w->resources.clear(); auto resources=project.get("resources"); if(!resources) return {};
+        w->resources.clear(); auto resources=project.get("resources"); if(!resources) { w->resource_files.reset(); return {}; }
         const auto* object=std::get_if<ScValue::Object>(&resources->data); if(!object) throw std::runtime_error("resources must be an object");
-        if(object->size()>128) throw std::runtime_error("resource capacity exceeded");
+        if(object->size()>SC_NO_RESOURCE) throw std::runtime_error("resource index range exceeded");
+        auto files=std::make_shared<ScResourceFiles>();
         for(const auto& [name,v]:*object) {
             if(name.empty()||name.size()>127) throw std::runtime_error("resource name requires 1..127 bytes");
             const auto* fields=std::get_if<ScValue::Object>(&v.data);
@@ -340,34 +298,16 @@ ScResult<void> sc_project_resources(ScWorld* w,const ScValue& project,const std:
                 if(r.streamed) throw std::runtime_error("streamed images require SHINY_STREAMING=ON");
 #endif
             }
-            if(r.type=="shader") {
-#ifdef SC_HAS_ADVANCED_RENDER
-                sc_shader_source(root,r.path);
-#else
-                throw std::runtime_error("shader resources require SHINY_ADVANCED_RENDER=ON");
-#endif
-            }
-            if(!std::filesystem::is_regular_file(std::filesystem::path(root)/r.path)) throw std::runtime_error("resource missing: "+r.path);
             r.characters=at(v,"characters").text(); r.size=v.get("size")?integer(at(v,"size"),1,128):16;
             if(v.get("characters")&&!std::holds_alternative<std::string>(at(v,"characters").data)) throw std::runtime_error("font characters must be UTF-8 text");
             if(r.type!="font"&&(v.get("characters")||v.get("size"))) throw std::runtime_error("characters and size require a font resource");
-            if(r.type=="font") { auto loaded=sc_font_load(r,root); if(!loaded) throw std::runtime_error(loaded.error()); }
-            if(r.type=="image") {
-                std::ifstream input(std::filesystem::path(root)/r.path,std::ios::binary);
-                unsigned char header[24]{}; input.read(reinterpret_cast<char*>(header),sizeof header);
-                if(input.gcount()>=8&&std::memcmp(header,"\x89PNG\r\n\x1a\n",8)==0) {
-                    auto word=[&](int i) { return (uint32_t(header[i])<<24)|(uint32_t(header[i+1])<<16)|(uint32_t(header[i+2])<<8)|header[i+3]; };
-                    if(input.gcount()!=24||word(8)!=13||std::memcmp(header+12,"IHDR",4)||word(16)==0||word(20)==0||word(16)>8192||word(20)>8192)
-                        throw std::runtime_error("invalid bounded PNG header: "+r.path);
-                    r.image_width=static_cast<int>(word(16)); r.image_height=static_cast<int>(word(20));
-                }
-                if(r.streamed&&!r.image_width) throw std::runtime_error("streamed image must be PNG: "+r.path);
-                for(const auto& old:w->resources) if(old.type=="image"&&old.path==r.path&&old.streamed!=r.streamed)
-                    throw std::runtime_error("image aliases must use the same stream setting: "+r.path);
+            files->resolve(r,root,w->resource_files.get());
+            if(r.type=="font") {
+                if(auto loaded=sc_font_metrics(r);!loaded) throw std::runtime_error(loaded.error());
             }
-            if(r.type=="sound"||r.type=="music") r.duration=audio_duration(root+"/"+r.path,r.type=="music");
             w->resources.push_back(std::move(r));
         }
+        w->resource_files=std::move(files);
         return {};
     } catch(const std::exception& e) { return std::unexpected(e.what()); }
 }
