@@ -3,6 +3,9 @@
 #include <rlgl.h>
 #include <array>
 
+void sc_clear_linear(Color color);
+bool sc_suspend_scissor();
+
 // Shared fixed vertex stage; compilation never substitutes raylib's default shader.
 class ScGpuShader final {
     unsigned int id_{};

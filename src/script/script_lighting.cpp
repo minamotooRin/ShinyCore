@@ -93,14 +93,19 @@ int configure(lua_State* L) {
     if(!value) throw std::invalid_argument(value.error());
     auto* fields=std::get_if<ScValue::Object>(&value->data);
     if(!fields) throw std::invalid_argument("lighting options must be a plain object");
-    float softness=s.lighting.softness; int samples=s.lighting.samples;
+    float softness=s.lighting.softness; int samples=s.lighting.samples; auto sun=s.lighting.sun;
     for(const auto& [name,item]:*fields) {
         const auto* number=std::get_if<double>(&item.data);
         if(!number||!std::isfinite(*number)) throw std::invalid_argument("lighting."+name+": expected a finite number");
         if(name=="softness"&&*number>=0&&*number<=32) softness=static_cast<float>(*number);
         else if(name=="samples"&&*number>=1&&*number<=8&&*number==std::floor(*number)) samples=static_cast<int>(*number);
+        else if((name=="sun_x"||name=="sun_y"||name=="sun_z")&&std::abs(*number)<=1)
+            sun[name=="sun_x"?0:name=="sun_y"?1:2]=static_cast<float>(*number);
+        else if(name=="sun_strength"&&*number>=0&&*number<=1) sun[3]=static_cast<float>(*number);
         else throw std::invalid_argument("invalid lighting option: "+name+" (softness 0..32, samples integer 1..8)");
     }
+    if(sun[0]*sun[0]+sun[1]*sun[1]+sun[2]*sun[2]<1e-8f) throw std::invalid_argument("sun direction must be nonzero");
+    s.lighting.sun=sun;
     s.lighting.softness=softness; s.lighting.samples=samples; s.lighting.presented=false; return 0;
 }
 int normal(lua_State* L) {
@@ -133,7 +138,7 @@ int stats(lua_State* L) {
         {"status",V{std::string(!light.error.empty()?"failed":light.presented?"ready":"pending")}}}};
     sc_lua_push(L,s.scratch); return 1;
 }
-constexpr ScLuaParameter options[]={{"options","{softness?:number,samples?:integer}"}};
+constexpr ScLuaParameter options[]={{"options","{softness?:number,samples?:integer,sun_x?:number,sun_y?:number,sun_z?:number,sun_strength?:number}"}};
 constexpr ScLuaParameter occluder_parameters[]={{"id","ScEntityId"},{"mode","'body'|'bounds'|'shape'|'none'"}};
 constexpr ScLuaParameter occluder_id[]={{"id","ScEntityId"}};
 const ScLuaContract occluder_contract{occluder_parameters,nullptr,ScLuaPhases::mutate,"project.limits.entities; storage allocated while loading",nullptr,"geometry_shadows"};

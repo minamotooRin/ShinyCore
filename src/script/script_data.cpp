@@ -174,10 +174,17 @@ void sc_script_project_load(lua_State* L) {
         }
         if(auto render=project->get("render")) {
             const auto* resolution=render->get("resolution");
-            if(!resolution||std::get<ScValue::Object>(render->data).size()!=1||
-               (resolution->text()!="native"&&resolution->text()!="pixel"))
+            const auto* fields=std::get_if<ScValue::Object>(&render->data);
+            if(!fields) throw std::runtime_error("project.render expects a table");
+            for(const auto& [name,value]:*fields)
+                if(name!="resolution"&&name!="hdr") throw std::runtime_error("unknown project.render field: "+name);
+            if(resolution&&resolution->text()!="native"&&resolution->text()!="pixel")
                 throw std::runtime_error("project.render expects resolution='pixel' or 'native'");
-            s->world->native_resolution=resolution->text()=="native";
+            if(const auto* hdr=render->get("hdr")) {
+                if(!std::holds_alternative<bool>(hdr->data)) throw std::runtime_error("project.render.hdr expects a boolean");
+                s->world->hdr=hdr->boolean();
+            }
+            s->world->native_resolution=resolution&&resolution->text()=="native";
             s->world->camera.pixel_snap=!s->world->native_resolution;
         }
         if(auto id=project->get("id")) {
@@ -305,7 +312,7 @@ ScValue sc_script_data_contracts() {
             field("data_version","integer",false,"Positive save data version; old versions are not accepted.",V{1.0}),
             field("limits","ScProjectLimits",false,"Room capacities, allocated at project load."),
             field("modules","string[]",false,"Up to 32 required build capabilities reported by --api."),
-            field("render","{resolution:'pixel'|'native'}",false,"World render target resolution. Defaults to pixel."),
+            field("render","{resolution?:'pixel'|'native',hdr?:boolean}",false,"World render target resolution. Defaults to pixel."),
             field("display","ScSettingsPatch",false,"Application defaults; valid persisted preferences take precedence."),
             field("stream_indexes","table<string,string>",false,"At most 256 room .lua path to built map .json index mappings; requires streaming.")},
             "Optional project.lua returns a plain data table, not callbacks; unknown fields rejected. Relative paths cannot escape the project.")}

@@ -22,6 +22,8 @@
 #include "color_target.h"
 #include "occlusion.h"
 #include "normals.h"
+#include "shader.h"
+#include "hdr_surface.h"
 #endif
 #ifdef SC_HAS_DEVTOOLS
 #include "../dev/panel.h"
@@ -45,7 +47,8 @@ constexpr int TEXTURE_CAPACITY=64, LIGHT_RAYS=128, LIGHT_CAPACITY=32;
 constexpr float PI_F=3.14159265358979323846f;
 
 using TextureOwner=Owned<Texture2D,IsTextureValid,UnloadTexture>;
-using TargetOwner=Owned<RenderTexture2D,IsRenderTextureValid,UnloadRenderTexture>;
+static bool valid_target(RenderTexture2D t) { return t.id&&IsTextureValid(t.texture); }
+using TargetOwner=Owned<RenderTexture2D,valid_target,UnloadRenderTexture>;
 using ImageOwner=Owned<Image,IsImageValid,UnloadImage>;
 using FontOwner=Owned<Font,IsFontValid,UnloadFont>;
 struct FontPage { int first{},size{}; FontOwner font; };
@@ -59,6 +62,17 @@ struct Backend final {
 #endif
 #ifdef SC_HAS_ADVANCED_RENDER
     ScGpuMaterials materials;
+    struct HdrShaders {
+        ScGpuShader display,composite;
+        int irradiance{},emission{},lighting{};
+        HdrShaders() {
+            display.compile(sc_display_shader); composite.compile(sc_light_composite);
+            irradiance=composite.uniform("scIlluminance"); emission=composite.uniform("scEmission");
+            lighting=composite.uniform("scLighting");
+        }
+    };
+    std::unique_ptr<HdrShaders> hdr_shaders;
+    TextureOwner emission;
     const ScMaterials* material_bindings{}; // Borrowed only during one frame submission.
     ScPostProcess postprocess;
     std::unique_ptr<ScColorTarget> background;
@@ -73,6 +87,7 @@ struct Backend final {
     float alpha{1};
     ScGpuTimer gpu_timer;
     std::vector<ScSceneItem> scene_order;
+    std::size_t ordered_count{};
     TargetOwner scene, light, final;
     std::array<Asset,TEXTURE_CAPACITY> assets;
     ScAudioDevice audio;
@@ -88,7 +103,7 @@ struct Backend final {
 #endif
     ScGamepadSelection gamepad;
     bool open{},stats{},hitboxes{},hidden{},lighting{true};
-    bool smooth{};
+    bool smooth{}, requested_hdr{}, hdr{}, after_post{}, overlay{};
     bool vsync{true};
     double frame_end{};
     float delta{SC_DT};
@@ -102,7 +117,7 @@ struct Backend final {
         images.reset(); room_images=nullptr; streamed_paths.clear();
 #endif
 #ifdef SC_HAS_ADVANCED_RENDER
-        material_bindings=nullptr; materials.clear();
+        material_bindings=nullptr; materials.clear(); hdr_shaders.reset(); emission.reset();
         postprocess.clear(); background.reset();
         occlusion.reset();
         normals.clear();
@@ -115,7 +130,7 @@ struct Backend final {
         for (auto& asset:assets) { asset.texture.reset(); asset.path[0]='\0'; }
         final.reset();light.reset();scene.reset();
         if (open) { sc_platform_close(); CloseWindow(); }
-        smooth=false; vsync=true; frame_end=0; delta=SC_DT;
+        smooth=requested_hdr=hdr=after_post=false; vsync=true; frame_end=0; delta=SC_DT;
 #ifdef SC_HAS_DEVTOOLS
         inspector={};
 #endif
@@ -279,20 +294,57 @@ SceneSize scene_size(const ScWorld& w) {
 }
 struct SceneTargets {
     TargetOwner scene,light,final;
-    explicit SceneTargets(SceneSize size) {
-        if(backend.scene.get().texture.width==size.width&&backend.scene.get().texture.height==size.height) return;
-        scene.reset(LoadRenderTexture(size.width,size.height));
-        light.reset(LoadRenderTexture(size.width,size.height));
-        final.reset(LoadRenderTexture(size.width,size.height));
+    bool requested{},hdr{};
+#ifdef SC_HAS_ADVANCED_RENDER
+    TextureOwner emission;
+#endif
+    explicit SceneTargets(SceneSize size,const ScWorld& world,[[maybe_unused]] ScScript* script):requested(world.hdr),hdr(backend.hdr) {
+#ifdef SC_HAS_ADVANCED_RENDER
+        if(requested&&script&&script->materials) {
+            const auto& post=script->materials->post;
+            if(sc_post_layout(post.count,size.width,size.height,true).bytes>post.budget_bytes) requested=false;
+        }
+#endif
+        if(backend.requested_hdr==requested&&backend.scene.get().texture.width==size.width&&backend.scene.get().texture.height==size.height) return;
+        hdr=false;
+#ifdef SC_HAS_ADVANCED_RENDER
+        if(requested) {
+            auto allocate=[&]() {
+                ScColorTarget target; target.open(size.width,size.height,true);
+                return std::exchange(target.value,RenderTexture2D{});
+            };
+            try {
+                scene.reset(allocate()); light.reset(allocate()); final.reset(allocate());
+                const int format=PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
+                emission.reset({rlLoadTexture(nullptr,size.width,size.height,format,1),size.width,size.height,1,format});
+                if(!emission) throw std::runtime_error("could not allocate emissive color attachment");
+                rlFramebufferAttach(scene.get().id,emission.get().id,RL_ATTACHMENT_COLOR_CHANNEL1,RL_ATTACHMENT_TEXTURE2D,0);
+                rlEnableFramebuffer(scene.get().id); rlActiveDrawBuffers(2);
+                const bool ready=rlFramebufferComplete(scene.get().id); rlDisableFramebuffer();
+                if(!ready) throw std::runtime_error("emissive MRT framebuffer is incomplete");
+                SetTextureWrap(emission.get(),TEXTURE_WRAP_CLAMP);
+                hdr=true;
+            } catch(const std::exception& error) {
+                std::fprintf(stderr,"[shiny] HDR unavailable, using RGBA8: %s\n",error.what());
+            }
+        }
+#endif
+        if(!hdr) {
+            scene.reset(LoadRenderTexture(size.width,size.height));
+            light.reset(LoadRenderTexture(size.width,size.height));
+            final.reset(LoadRenderTexture(size.width,size.height));
+        }
         if(!scene||!light||!final) throw std::runtime_error("could not allocate world render targets");
         SetTextureFilter(final.get().texture,backend.smooth?TEXTURE_FILTER_BILINEAR:TEXTURE_FILTER_POINT);
         SetTextureWrap(final.get().texture,TEXTURE_WRAP_CLAMP);
     }
     void commit() {
         if(!scene) return;
+        backend.requested_hdr=requested; backend.hdr=hdr;
         backend.scene=std::move(scene); backend.light=std::move(light); backend.final=std::move(final);
 #ifdef SC_HAS_ADVANCED_RENDER
         backend.background.reset();
+        if(hdr) backend.emission=std::move(emission); else backend.emission.reset();
 #endif
     }
 };
@@ -420,7 +472,7 @@ static std::expected<void,const char*> collect_occlusion(ScOcclusion& occlusion,
 bool sc_render_prepare_assets(const ScWorld* world,char* error,size_t error_size,ScScript* script) {
     try {
         const auto target_size=scene_size(*world);
-        SceneTargets targets(target_size);
+        SceneTargets targets(target_size,*world,script);
         const auto capacity=world->entities.size()+world->draws.size()+world->layers.size();
         if(backend.scene_order.size()<capacity) backend.scene_order.resize(capacity);
         std::array<Asset,TEXTURE_CAPACITY> assets;
@@ -478,7 +530,9 @@ bool sc_render_prepare_assets(const ScWorld* world,char* error,size_t error_size
         }
 #ifdef SC_HAS_ADVANCED_RENDER
         ScGpuMaterials materials;
-        auto compiled=materials.sync(script?script->materials.get():nullptr,true);
+        auto compiled=materials.sync(script?script->materials.get():nullptr,true,targets.hdr);
+        std::unique_ptr<Backend::HdrShaders> hdr_shaders;
+        if(targets.hdr) hdr_shaders=std::make_unique<Backend::HdrShaders>();
         if(!compiled) { snprintf(error,error_size,"%s",compiled.error().c_str()); return false; }
         ScPostProcess postprocess;
         ScGpuNormals normals;
@@ -492,7 +546,7 @@ bool sc_render_prepare_assets(const ScWorld* world,char* error,size_t error_size
             return false;
         }
         if(script&&script->materials) {
-            auto prepared=postprocess.prepare(script->materials->post,target_size.width,target_size.height);
+            auto prepared=postprocess.prepare(script->materials->post,target_size.width,target_size.height,targets.hdr);
             if(!prepared) { snprintf(error,error_size,"%s",prepared.error().c_str()); return false; }
         }
         if(script) {
@@ -503,6 +557,7 @@ bool sc_render_prepare_assets(const ScWorld* world,char* error,size_t error_size
         auto audio=backend.audio.prepare(script?script->audio:nullptr,backend.root);
         if(!audio) { snprintf(error,error_size,"audio: %s",audio.error().c_str()); return false; }
 #ifdef SC_HAS_ADVANCED_RENDER
+        backend.hdr_shaders=std::move(hdr_shaders);
         backend.materials=std::move(materials);
         backend.postprocess=std::move(postprocess);
         backend.occlusion=std::move(occlusion);
@@ -548,8 +603,12 @@ static std::uint64_t image_material(const char* path) {
 static void draw_image(const ScDraw* d,float x,float y) {
 #ifdef SC_HAS_ADVANCED_RENDER
     const auto material=d->material?d->material:d->default_material?image_material(d->text):0;
+    bool own_shader=false;
     if(backend.normals.drawing()) backend.normals.surface(d->text,texture,d->flip_x,d->flip_y,d->diagonal,d->angle+(d->screen?-backend.view.rotation:0));
-    else if(material&&!backend.materials.begin(material,texture)) return;
+    else if(material) {
+        if(!backend.materials.begin(material,texture)) return;
+        own_shader=true;
+    } else if(backend.hdr&&!backend.overlay) own_shader=backend.materials.default_surface();
 #endif
     if(auto* asset=texture(d->text)) {
         const float sw=d->source_w?d->source_w:static_cast<float>(asset->width);
@@ -579,11 +638,24 @@ static void draw_image(const ScDraw* d,float x,float y) {
     }
 #ifdef SC_HAS_ADVANCED_RENDER
     if(backend.normals.drawing()) backend.normals.surface();
-    else if(material) EndShaderMode();
+    else if(own_shader) EndShaderMode();
 #endif
 }
+#ifdef SC_HAS_ADVANCED_RENDER
+static void draw_hdr_composite(Texture2D base,Rectangle source,bool lit) {
+    auto& shader=*backend.hdr_shaders; const auto program=shader.composite.get();
+    BeginShaderMode(program);
+    const int enabled=lit?1:0;
+    SetShaderValue(program,shader.lighting,&enabled,SHADER_UNIFORM_INT);
+    SetShaderValueTexture(program,shader.irradiance,backend.light.get().texture);
+    SetShaderValueTexture(program,shader.emission,backend.emission.get());
+    DrawTextureRec(base,source,{0,0},WHITE);
+    EndShaderMode();
+}
+#endif
 static bool bind_vector_material([[maybe_unused]] std::uint64_t id) {
 #ifdef SC_HAS_ADVANCED_RENDER
+    if(!id) return backend.materials.default_surface();
     Texture2D background{};
     auto* materials=backend.material_bindings;
     const auto slot=static_cast<std::size_t>(id&65535);
@@ -593,14 +665,27 @@ static bool bind_vector_material([[maybe_unused]] std::uint64_t id) {
             rlDrawRenderBatchActive();
             if(!backend.background) {
                 auto target=std::make_unique<ScColorTarget>();
-                target->open(scene.texture.width,scene.texture.height);
+                target->open(scene.texture.width,scene.texture.height,backend.hdr,backend.hdr);
                 backend.background=std::move(target);
             }
-            rlBindFramebuffer(RL_READ_FRAMEBUFFER,scene.id);
-            rlBindFramebuffer(RL_DRAW_FRAMEBUFFER,backend.background->value.id);
-            constexpr int color_buffer_bit=0x4000;
-            rlBlitFramebuffer(0,0,scene.texture.width,scene.texture.height,0,0,scene.texture.width,scene.texture.height,color_buffer_bit);
-            rlEnableFramebuffer(scene.id);
+            if(backend.hdr) {
+                // Sky, unlit silhouettes and emissive details live in attachment 1.
+                // Capture both attachments at this exact layer before drawing the water.
+                const auto modelview=rlGetMatrixModelview();
+                const bool clipped=sc_suspend_scissor();
+                BeginTextureMode(backend.background->value);
+                rlSetBlendFactors(RL_ONE,RL_ZERO,RL_FUNC_ADD); BeginBlendMode(BLEND_CUSTOM);
+                draw_hdr_composite(scene.texture,{0,0,float(scene.texture.width),-float(scene.texture.height)},false);
+                EndBlendMode(); EndTextureMode();
+                BeginTextureMode(scene); rlSetMatrixModelview(modelview);
+                if(clipped) rlEnableScissorTest();
+            } else {
+                rlBindFramebuffer(RL_READ_FRAMEBUFFER,scene.id);
+                rlBindFramebuffer(RL_DRAW_FRAMEBUFFER,backend.background->value.id);
+                constexpr int color_buffer_bit=0x4000;
+                rlBlitFramebuffer(0,0,scene.texture.width,scene.texture.height,0,0,scene.texture.width,scene.texture.height,color_buffer_bit);
+                rlEnableFramebuffer(scene.id);
+            }
             backend.background_copied=true;
             if(backend.frame_profile) ++backend.frame_profile->scene_copies;
         }
@@ -617,7 +702,8 @@ static void draw_vector(ScVectorBatch& batch,const ScWorld& w,const ScDraw& draw
 #else
     constexpr bool normals=false;
 #endif
-    batch.draw(w,draw,backend.view.visible,backend.camera.zoom,normals);
+    if(draw.after_post!=backend.after_post) return;
+    batch.draw(w,draw,backend.view.visible,backend.camera.zoom,normals,backend.hdr&&!normals);
 }
 static void draw_commands(const ScWorld *world,bool screen,float scale=1,Vector2 origin={}) {
     std::array<Rectangle,32> clips{}; size_t depth=0;
@@ -635,6 +721,11 @@ static void draw_commands(const ScWorld *world,bool screen,float scale=1,Vector2
         if(d->kind==SC_DRAW_VECTOR) { draw_vector(vectors,*world,*d); continue; }
         vectors.finish();
         float x=screen?std::floor(d->x):position(d->x),y=screen?std::floor(d->y):position(d->y);
+#ifdef SC_HAS_ADVANCED_RENDER
+        const bool simple_hdr=!screen&&backend.hdr&&!backend.normals.drawing()&&
+            (d->kind==SC_DRAW_RECT||d->kind==SC_DRAW_CIRCLE||d->kind==SC_DRAW_TEXT);
+        if(simple_hdr) backend.materials.default_surface();
+#endif
         if (d->kind==SC_DRAW_RECT) DrawRectangleRec(Rectangle{x,y,d->w,d->h},rgba(d->color));
         else if (d->kind==SC_DRAW_CIRCLE) DrawCircleV(Vector2{x,y},d->w,rgba(d->color));
         else if (d->kind==SC_DRAW_TEXT) text_draw(world,*d,x,y);
@@ -655,6 +746,9 @@ static void draw_commands(const ScWorld *world,bool screen,float scale=1,Vector2
             if(depth) clip(clips[depth-1]);
             else if(screen) clip(viewport);
         }
+#ifdef SC_HAS_ADVANCED_RENDER
+        if(simple_hdr) EndShaderMode();
+#endif
     }
     if(depth) { EndScissorMode(); throw std::runtime_error("unbalanced clip stack"); }
     if(screen) EndScissorMode();
@@ -740,6 +834,7 @@ public:
         if(backend.normals.drawing()) return true;
         const auto id=backend.material_bindings?backend.material_bindings->entity_material(entity):0;
         if(id) { active_=backend.materials.begin(id,texture); return active_; }
+        if(backend.hdr) active_=backend.materials.default_surface();
 #else
         (void)entity;
 #endif
@@ -750,6 +845,7 @@ public:
 static void draw_entities(const ScWorld *world) {
     const auto count=sc_scene_order(*world,backend.scene_order);
     if(!count) throw std::runtime_error(count.error());
+    backend.ordered_count=*count;
     ScVectorBatch vectors(bind_vector_material,backend.frame_profile);
     for(std::size_t i=0;i<*count;++i) {
         const auto& item=backend.scene_order[i];
@@ -995,18 +1091,18 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
 #ifdef SC_HAS_ADVANCED_RENDER
     backend.material_bindings=script?script->materials.get():nullptr;
     struct FrameBindings { ~FrameBindings() { backend.material_bindings=nullptr; } } binding_scope;
-    (void)backend.materials.sync(script?script->materials.get():nullptr,false); // Errors stay on materials; retain valid programs.
+
 #endif
 #ifndef SC_HAS_DEVTOOLS
     (void)script;
 #endif
     const auto target_size=scene_size(*world);
     try {
-        SceneTargets replacement(target_size);
+        SceneTargets replacement(target_size,*world,script);
 #ifdef SC_HAS_ADVANCED_RENDER
         if(replacement.scene&&script) {
             if(script->materials) {
-                auto ready=backend.postprocess.prepare(script->materials->post,target_size.width,target_size.height);
+                auto ready=backend.postprocess.prepare(script->materials->post,target_size.width,target_size.height,replacement.hdr);
                 if(!ready) throw std::runtime_error(ready.error());
             }
             auto ready=backend.normals.prepare(script->lighting,target_size.width,target_size.height);
@@ -1015,6 +1111,11 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
         backend.background_copied=false;
 #endif
         replacement.commit();
+#ifdef SC_HAS_ADVANCED_RENDER
+        (void)backend.materials.sync(script?script->materials.get():nullptr,false,backend.hdr);
+        if(backend.hdr&&!backend.hdr_shaders) backend.hdr_shaders=std::make_unique<Backend::HdrShaders>();
+        if(backend.hdr&&script) backend.materials.lights(script->lighting,*world,alpha);
+#endif
     } catch(const std::exception& e) { std::snprintf(backend.error,sizeof backend.error,"%s",e.what()); return; }
     backend.frame_profile=profile;
     if(profile) {
@@ -1030,9 +1131,20 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     const float density=float(target_size.width)/float(world->view_width);
     backend.camera={{view.offset.x*density,view.offset.y*density},{view.center.x,view.center.y},view.rotation*180/PI_F,view.zoom*density};
     BeginTextureMode(backend.scene.get());
+#ifdef SC_HAS_ADVANCED_RENDER
+    if(backend.hdr) sc_clear_linear(rgba(world->map.background)); else
+#endif
     ClearBackground(rgba(world->map.background));
     BeginMode2D(backend.camera);
-    if(world->layers.empty()) draw_map(world);
+    if(world->layers.empty()) {
+#ifdef SC_HAS_ADVANCED_RENDER
+        if(backend.hdr) backend.materials.default_surface();
+#endif
+        draw_map(world);
+#ifdef SC_HAS_ADVANCED_RENDER
+        if(backend.hdr) EndShaderMode();
+#endif
+    }
     draw_entities(world); draw_commands(world,false);
     EndMode2D(); EndTextureMode();
 #ifdef SC_HAS_ADVANCED_RENDER
@@ -1050,9 +1162,13 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     // These targets already contain composited RGB. Copying them with source
     // alpha would darken translucent geometry a second time.
     rlSetBlendFactors(RL_ONE,RL_ZERO,RL_FUNC_ADD); BeginBlendMode(BLEND_CUSTOM);
-    DrawTextureRec(backend.scene.get().texture,source,Vector2{0,0},WHITE);
+#ifdef SC_HAS_ADVANCED_RENDER
+    if(backend.hdr) draw_hdr_composite(backend.scene.get().texture,source,backend.lighting);
+    else
+#endif
+        DrawTextureRec(backend.scene.get().texture,source,Vector2{0,0},WHITE);
     EndBlendMode();
-    if (backend.lighting) {
+    if (backend.lighting&&!backend.hdr) {
         BeginBlendMode(BLEND_MULTIPLIED);
         DrawTextureRec(backend.light.get().texture,source,Vector2{0,0},WHITE);
         EndBlendMode();
@@ -1130,16 +1246,18 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
         }
     }
     EndMode2D();
-#ifdef SC_HAS_ADVANCED_RENDER
     EndTextureMode();
-    const auto processed=backend.postprocess.apply(backend.final.get().texture,script?script->materials.get():nullptr,backend.materials,texture);
-    BeginTextureMode(backend.final.get());
-    if(processed.id!=backend.final.get().texture.id) {
+    auto presentation=backend.final.get().texture;
+#ifdef SC_HAS_ADVANCED_RENDER
+    const auto processed=backend.postprocess.apply(presentation,script?script->materials.get():nullptr,backend.materials,texture);
+    if(backend.hdr) presentation=processed;
+    else if(processed.id!=presentation.id) {
+        // Preserve the legacy scene filter without changing the post chain's intermediate samplers.
+        BeginTextureMode(backend.final.get());
         rlSetBlendFactors(RL_ONE,RL_ZERO,RL_FUNC_ADD); BeginBlendMode(BLEND_CUSTOM);
-        DrawTextureRec(processed,source,{0,0},WHITE); EndBlendMode();
+        DrawTextureRec(processed,source,{0,0},WHITE); EndBlendMode(); EndTextureMode();
     }
 #endif
-    EndTextureMode();
     if(world->clipboard_write) { SetClipboardText(world->clipboard_out.data()); world->clipboard_write=false; }
     float input_scale=viewport_scale();
     sc_platform_text_position(static_cast<int>(world->text_x*input_scale+(static_cast<float>(GetScreenWidth())-static_cast<float>(backend.width)*input_scale)*.5f),static_cast<int>(world->text_y*input_scale+(static_cast<float>(GetScreenHeight())-static_cast<float>(backend.height)*input_scale)*.5f),world->text_focus);
@@ -1148,8 +1266,14 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     float scale=viewport_scale();
     float width=static_cast<float>(backend.width)*scale,height=static_cast<float>(backend.height)*scale;
     rlSetBlendFactors(RL_ONE,RL_ZERO,RL_FUNC_ADD); BeginBlendMode(BLEND_CUSTOM);
-    DrawTexturePro(backend.final.get().texture,source,Rectangle{((float)sw-width)*.5f,((float)sh-height)*.5f,width,height},Vector2{0,0},0,WHITE);
+#ifdef SC_HAS_ADVANCED_RENDER
+    if(backend.hdr) BeginShaderMode(backend.hdr_shaders->display.get());
+#endif
+    DrawTexturePro(presentation,source,Rectangle{((float)sw-width)*.5f,((float)sh-height)*.5f,width,height},Vector2{0,0},0,WHITE);
     EndBlendMode();
+#ifdef SC_HAS_ADVANCED_RENDER
+    if(backend.hdr) EndShaderMode();
+#endif
     // UI is composited at window resolution; the pixel scene stays at its authored resolution.
     const Vector2 origin{(static_cast<float>(sw)-width)*.5f,(static_cast<float>(sh)-height)*.5f};
     const Camera2D overlay_camera{origin,{0,0},0,scale};
@@ -1158,13 +1282,34 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
                         static_cast<int>(std::ceil(width)),static_cast<int>(std::ceil(height)));
     };
     clip_overlay();
+    if(world->vectors&&world->vectors->has_foreground) {
+        Camera2D foreground{{origin.x+view.offset.x*scale,origin.y+view.offset.y*scale},
+            {view.center.x,view.center.y},backend.camera.rotation,view.zoom*scale};
+        BeginMode2D(foreground);
+        backend.after_post=true;
+        {
+            ScVectorBatch vectors(bind_vector_material,backend.frame_profile);
+            // Reuse the sorted world commands including ties; unlayered commands follow in author order.
+            for(const auto& item:std::span(backend.scene_order).first(backend.ordered_count))
+                if(item.kind==ScSceneKind::command&&world->draws[item.index].after_post)
+                    draw_vector(vectors,*world,world->draws[item.index]);
+            for(int i=0;i<world->draw_count;i++)
+                if(world->draws[i].after_post&&!world->draws[i].layered) draw_vector(vectors,*world,world->draws[i]);
+        }
+        backend.after_post=false;
+        EndMode2D();
+    }
     BeginMode2D(overlay_camera);
     if (world->message[0]) {
         Vector2 size=MeasureTextEx(GetFontDefault(),world->message,10,1);
         DrawRectangle(12,49,(int)fminf((float)backend.width-24,size.x+12),16,Color{5,13,18,210});
         DrawTextEx(GetFontDefault(),world->message,Vector2{18,52},10,1,Color{170,190,177,255});
     }
+    backend.overlay=true;
+    rlNormal3f(-1,0,0);
     draw_commands(world,true,scale,origin);
+    rlNormal3f(0,1,0);
+    backend.overlay=false;
     EndMode2D();
     clip_overlay();
     Camera2D debug_camera{ {view.offset.x,view.offset.y},{view.center.x,view.center.y},view.rotation*180/PI_F,view.zoom };

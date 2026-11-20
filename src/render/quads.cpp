@@ -8,7 +8,7 @@
 void ScQuadBatch::finish() noexcept {
     if(!active_) return;
     rlSetTexture(0);
-    if(material_) EndShaderMode();
+    if(shader_) EndShaderMode();
     EndBlendMode(); active_=false;
 }
 void ScQuadBatch::draw(unsigned int image,Rectangle uv,Rectangle destination,Color tint,std::uint64_t material,
@@ -25,7 +25,9 @@ void ScQuadBatch::draw(unsigned int image,Rectangle uv,Rectangle destination,Col
         // Establish them before installing the material's samplers.
         rlBegin(RL_QUADS); rlEnd(); rlSetTexture(image);
 #ifdef SC_HAS_ADVANCED_RENDER
+        shader_=material!=0;
         if(material&&!materials_->begin(material,texture_)) { rlSetTexture(0); EndBlendMode(); return; }
+        if(!material&&materials_) shader_=materials_->default_surface();
 #endif
         rlSetTexture(image);
         image_=image; material_=material; additive_=additive; active_=true;

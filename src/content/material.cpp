@@ -189,6 +189,20 @@ std::size_t ScMaterials::entity_bindings(const ScWorld& world) const noexcept {
     }
     return count;
 }
+ScPostLayout sc_post_layout(size_t passes,int width,int height,bool hdr) noexcept {
+    ScPostLayout layout;
+    for(size_t i=0;i<passes;++i) {
+        const bool small=hdr&&i+1<passes;
+        const size_t slot=hdr&&!small?std::min(i,size_t(2)):i%2;
+        layout.slots[i]=slot;
+        if(slot<layout.targets) continue;
+        auto& size=layout.sizes[slot];
+        size={small?(width+1)/2:width,small?(height+1)/2:height};
+        layout.bytes+=std::uint64_t(size.width)*std::uint64_t(size.height)*(hdr?8u:4u);
+        ++layout.targets;
+    }
+    return layout;
+}
 ScResult<void> ScMaterials::configure_post(const ScWorld& world,const ScValue& value,std::uint64_t budget_bytes) {
     try {
         if(budget_bytes>1024u*1024u*1024u) throw std::runtime_error("postprocess budget must be 0..1073741824 bytes");
@@ -206,10 +220,10 @@ ScResult<void> ScMaterials::configure_post(const ScWorld& world,const ScValue& v
             if(!material||!material->postprocess) throw std::runtime_error("postprocess requires live postprocess=true materials");
         }
         if(count&&(world.view_width<1||world.view_height<1||world.view_width>8192||world.view_height>8192)) throw std::runtime_error("postprocess dimensions must be 1..8192");
-        const auto bytes=count?std::uint64_t(world.view_width)*std::uint64_t(world.view_height)*4*std::min(count,size_t(2)):0;
+        const auto bytes=sc_post_layout(count,world.view_width,world.view_height,world.hdr).bytes;
         if(bytes>budget_bytes) throw std::runtime_error("postprocess target budget exceeded (required="+std::to_string(bytes)+", budget="+std::to_string(budget_bytes)+")");
         if(post.revision==SC_ID_MAX) throw std::runtime_error("postprocess revision exhausted");
-        post.passes=passes; post.count=count; post.budget_bytes=budget_bytes; post.required_bytes=bytes;
+        post.passes=passes; post.count=count; post.budget_bytes=budget_bytes; post.required_bytes=bytes; post.hdr=world.hdr;
         ++post.revision; post.presented=false; post.error.clear(); return {};
     } catch(const std::exception& error) { return std::unexpected(std::string("material.postprocess: ")+error.what()); }
 }

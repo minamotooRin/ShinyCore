@@ -9,7 +9,7 @@ class ScQuadBatch final {
     Texture2D* (*texture_)(const char*);
     std::uint64_t material_{};
     unsigned int image_{};
-    bool active_{},additive_{};
+    bool active_{},additive_{},shader_{};
     void finish() noexcept;
 public:
     ScQuadBatch(ScGpuMaterials* materials,Texture2D* (*texture)(const char*)):materials_(materials),texture_(texture) {}

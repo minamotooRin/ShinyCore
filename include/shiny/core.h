@@ -73,7 +73,8 @@ enum ScDrawKind { SC_DRAW_RECT, SC_DRAW_CIRCLE, SC_DRAW_TEXT, SC_DRAW_CLIP, SC_D
 struct ScDraw {
     std::uint64_t material{};
     std::size_t vector_index{};
-    bool default_material{true};
+    bool default_material{true}, after_post{}, unlit{};
+    float emission{};
     ScDrawKind kind{SC_DRAW_RECT};
     float x{}, y{}, w{}, h{};
     std::uint32_t color{};
@@ -146,7 +147,7 @@ struct ScResource {
 class ScProjectiles;
 struct ScProjectilesDeleter { void operator()(ScProjectiles*) const noexcept; };
 struct ScWorld {
-    bool native_resolution{};
+    bool native_resolution{}, hdr{};
     std::unique_ptr<ScVectors> vectors;
     std::unique_ptr<ScPresentation> presentation;
     std::unique_ptr<ScIdentities> identities = std::make_unique<ScIdentities>(SC_MAX_IDENTITIES);

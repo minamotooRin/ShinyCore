@@ -28,9 +28,17 @@ struct ScPostChain {
     std::size_t count{};
     std::uint64_t revision{1},budget_bytes{64*1024*1024},required_bytes{},allocated_bytes{};
     std::size_t target_count{};
-    bool presented{};
+    bool presented{},hdr{},active_hdr{};
     std::string error;
 };
+struct ScPostLayout {
+    struct Extent { int width{},height{}; };
+    std::array<Extent,3> sizes{};
+    std::array<size_t,4> slots{};
+    size_t targets{};
+    std::uint64_t bytes{};
+};
+ScPostLayout sc_post_layout(size_t passes,int width,int height,bool hdr) noexcept;
 // CPU-only, room-owned content. No Lua, window, GPU objects or callbacks.
 class ScMaterials final {
     struct EntityBinding { std::uint64_t entity{}; ScMaterialId material{}; };

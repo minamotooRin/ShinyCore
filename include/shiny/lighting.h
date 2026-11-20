@@ -29,6 +29,7 @@ struct ScOccluderOverride { std::uint64_t entity{}; ScOccluderMode mode{}; };
 // Room-owned presentation settings/diagnostics; never part of gameplay state.
 struct ScLighting {
     static constexpr std::size_t occluder_capacity=8192, light_capacity=32, shadow_capacity=16;
+    std::array<float,4> sun{-.55f,-.70f,.80f,.45f}; // Direction towards the light, plus diffuse strength.
     float softness{}; // Area-light source radius in authored pixels.
     int samples{1};
     std::array<ScPointLight,light_capacity> points{};

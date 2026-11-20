@@ -1,5 +1,7 @@
 #include "materials.h"
 #include "shader.h"
+#include "hdr_surface.h"
+#include "shiny/core.h"
 #include "external/glad.h"
 #include <rlgl.h>
 #include <algorithm>
@@ -23,14 +25,24 @@ struct ScGpuMaterials::Program {
     std::array<int,32> uniforms{};
     std::array<ScUniform,32> values{};
     size_t count{};
-    void compile(const ScMaterial& source) {
-        gpu.compile(source.source.c_str()); const auto id=gpu.get().id;
+    int sun_location{-1},points_location{-1},colors_location{-1},count_location{-1};
+    std::uint64_t light_revision{};
+    void compile(const ScMaterial& source,bool hdr) {
+        const auto code=source.postprocess?source.source:sc_surface_source(source.source,hdr);
+        gpu.compile(code.c_str()); const auto id=gpu.get().id;
         uniforms.fill(-1);
         GLint active=0; glGetProgramiv(id,GL_ACTIVE_UNIFORMS,&active);
         for(GLint i=0;i<active;++i) {
             char name[256]{}; GLsizei length=0; GLint size=0; GLenum type=0;
             glGetActiveUniform(id,static_cast<GLuint>(i),sizeof name,&length,&size,&type,name);
             if(!std::strcmp(name,"mvp")) continue;
+            if(hdr&&!source.postprocess) {
+                auto loc=gpu.uniform(name);
+                if(!std::strcmp(name,"scSun")) { sun_location=loc; continue; }
+                if(!std::strcmp(name,"scPointCount")) { count_location=loc; continue; }
+                if(!std::strcmp(name,"scPointPosition[0]")) { points_location=loc; continue; }
+                if(!std::strcmp(name,"scPointColor[0]")) { colors_location=loc; continue; }
+            }
             if(!std::strcmp(name,"texture0")&&type==GL_SAMPLER_2D&&size==1) continue;
             if(!std::strcmp(name,"colDiffuse")&&type==GL_FLOAT_VEC4&&size==1) continue;
             if((source.postprocess||source.scene_read)&&size==1) {
@@ -52,11 +64,23 @@ ScGpuMaterials::~ScGpuMaterials()=default;
 ScGpuMaterials::ScGpuMaterials(ScGpuMaterials&&) noexcept=default;
 ScGpuMaterials& ScGpuMaterials::operator=(ScGpuMaterials&&) noexcept=default;
 void ScGpuMaterials::clear() noexcept {
+    default_surface_.reset(); hdr_=false;
     for(auto& program:programs_) program.reset();
     attempted_ids_.fill(0); attempted_revisions_.fill(0);
 }
-ScResult<void> ScGpuMaterials::sync(ScMaterials* materials,bool require_all) {
-    if(!materials) { clear(); return {}; }
+ScResult<void> ScGpuMaterials::sync(ScMaterials* materials,bool require_all,bool hdr) {
+    if(hdr_!=hdr) {
+        clear();
+        if(hdr) {
+            auto surface=std::make_unique<Program>();
+            ScMaterial definition; definition.source=sc_default_surface;
+            try { surface->compile(definition,true); }
+            catch(const std::exception& error) { return std::unexpected(error.what()); }
+            default_surface_=std::move(surface);
+        }
+        hdr_=hdr;
+    }
+    if(!materials) return {};
     size_t slot=0;
     for(auto& material:materials->entries()) {
         auto& program=programs_[slot];
@@ -66,7 +90,7 @@ ScResult<void> ScGpuMaterials::sync(ScMaterials* materials,bool require_all) {
             attempted_ids_[slot]=material.id; attempted_revisions_[slot]=material.revision;
             material.attempted_revision=material.revision;
             try {
-                auto candidate=std::make_unique<Program>(); candidate->compile(material);
+                auto candidate=std::make_unique<Program>(); candidate->compile(material,hdr);
                 program=std::move(candidate); material.compiled_revision=material.revision; material.error.clear();
             } catch(const std::exception& error) {
                 material.error=material.shader+": "+error.what();
@@ -80,6 +104,22 @@ ScResult<void> ScGpuMaterials::sync(ScMaterials* materials,bool require_all) {
     }
     return {};
 }
+void ScGpuMaterials::lights(const ScLighting& lighting,const ScWorld& world,float alpha) {
+    sun_=lighting.sun; point_count_=0; ++light_revision_;
+    ScLightFrame visible;
+    if(!sc_collect_lights(world,lighting,visible,alpha)) return;
+    for(size_t i=0;i<visible.count&&point_count_<8;i++) {
+        const auto& p=visible.lights[i];
+        positions_[point_count_]={p.x,p.y,p.height,p.radius};
+        const float strength=p.intensity*static_cast<float>(p.color&255)/65025.f;
+        colors_[point_count_++]={static_cast<float>((p.color>>24)&255)*strength,
+            static_cast<float>((p.color>>16)&255)*strength,static_cast<float>((p.color>>8)&255)*strength,0};
+    }
+}
+bool ScGpuMaterials::default_surface() {
+    if(!default_surface_) return false;
+    BeginShaderMode(default_surface_->gpu.get()); return true;
+}
 bool ScGpuMaterials::ready(ScMaterialId id) const noexcept {
     const auto slot=id&65535;
     return slot<programs_.size()&&programs_[slot]&&programs_[slot]->material==id;
@@ -90,6 +130,15 @@ bool ScGpuMaterials::begin(ScMaterialId id,Texture2D* (*texture)(const char*),Te
     auto& program=*programs_[slot]; Shader shader=program.gpu.get();
     if((program.postprocess||program.scene_location>=0)&&!scene.id) return false;
     BeginShaderMode(shader);
+    if(program.sun_location>=0&&program.light_revision!=light_revision_) {
+        program.light_revision=light_revision_;
+        SetShaderValue(shader,program.sun_location,sun_.data(),SHADER_UNIFORM_VEC4);
+        SetShaderValue(shader,program.count_location,&point_count_,SHADER_UNIFORM_INT);
+        if(point_count_) {
+            SetShaderValueV(shader,program.points_location,positions_[0].data(),SHADER_UNIFORM_VEC4,point_count_);
+            SetShaderValueV(shader,program.colors_location,colors_[0].data(),SHADER_UNIFORM_VEC4,point_count_);
+        }
+    }
     for(size_t i=0;i<program.count;++i) {
         const auto& value=program.values[i];
         switch(value.type) {

@@ -142,6 +142,7 @@ void pipeline_info(ScScript& s) {
     const auto& post=s.materials?s.materials->post:empty;
     V::Array passes; for(size_t i=0;i<post.count;++i) passes.emplace_back(double(post.passes[i]));
     s.scratch=V{V::Object{{"passes",V{std::move(passes)}},{"limit",V{4.}},
+        {"hdr_requested",V{s.world->hdr}},{"hdr_targets",V{post.active_hdr}},
         {"revision",V{double(post.revision)}},{"budget_bytes",V{double(post.budget_bytes)}},
         {"required_color_bytes",V{double(post.required_bytes)}},{"allocated_color_bytes",V{double(post.allocated_bytes)}},
         {"target_count",V{double(post.target_count)}},{"error",V{post.error}},
@@ -226,6 +227,8 @@ ScValue sc_script_material_contracts() {
     V::Array pipeline_fields{readonly("passes","integer[]","Ordered live material handles."),
         readonly("limit","integer","Maximum chain length, four."),
         readonly("revision","integer","Requested chain revision."),
+        readonly("hdr_requested","boolean","Project requests linear HDR."),
+        readonly("hdr_targets","boolean","Current post targets are RGBA16F."),
         readonly("budget_bytes","integer","Configured color-target budget."),
         readonly("required_color_bytes","integer","Target bytes required for this chain."),
         readonly("allocated_color_bytes","integer","GPU color-target bytes currently allocated."),

@@ -26,28 +26,31 @@ struct VectorTransform {
 };
 }
 void ScVectorBatch::finish() {
-    if(active_&&material_) EndShaderMode();
+    if(active_&&custom_) EndShaderMode();
+    if(active_) rlNormal3f(0,1,0);
     active_=false;
 }
-void ScVectorBatch::draw(const ScWorld& w,const ScDraw& d,ScCameraRect view,float pixels_per_unit,bool normals) {
+void ScVectorBatch::draw(const ScWorld& w,const ScDraw& d,ScCameraRect view,float pixels_per_unit,bool normals,bool hdr) {
     auto& store=*w.vectors;
     const auto& item=store.draws[d.vector_index];
     const auto scale=item.scale*pixels_per_unit;
-    const VectorTransform transform{d.x,d.y,item.scale*std::cos(d.angle),item.scale*std::sin(d.angle),1/scale,d.color};
+    const VectorTransform transform{d.x,d.y,item.scale*std::cos(d.angle),item.scale*std::sin(d.angle),item.feather/scale,d.color};
     const auto center=transform.point({{(item.left+item.right)*.5f,(item.top+item.bottom)*.5f},{}});
     const float half_w=(item.right-item.left)*.5f,half_h=(item.bottom-item.top)*.5f;
-    const float rx=std::abs(transform.c)*half_w+std::abs(transform.s)*half_h+1/pixels_per_unit;
-    const float ry=std::abs(transform.s)*half_w+std::abs(transform.c)*half_h+1/pixels_per_unit;
+    const float rx=std::abs(transform.c)*half_w+std::abs(transform.s)*half_h+item.feather/pixels_per_unit;
+    const float ry=std::abs(transform.s)*half_w+std::abs(transform.c)*half_h+item.feather/pixels_per_unit;
     if(center.x+rx<view.x||center.x-rx>view.x+view.w||center.y+ry<view.y||center.y-ry>view.y+view.h) return;
 
     const auto material=normals?0:d.material;
     if(!active_||material_!=material) {
         finish();
         rlBegin(RL_TRIANGLES); rlEnd(); rlSetTexture(rlGetTextureIdDefault());
-        if(material&&!bind_(material)) return;
+        custom_=!normals&&(material||hdr);
+        if(custom_&&!bind_(material)) return;
         active_=true; material_=material;
         if(profile_) ++profile_->vector_batches;
     }
+    if(hdr) rlNormal3f(d.after_post?-1.f:(d.unlit?33.f:1.f)+d.emission,transform.c/item.scale,transform.s/item.scale);
     int room=0;
     bool emitting=false;
     auto emit=[&](ScVectorVertex a,ScVectorVertex b,ScVectorVertex c) {
@@ -55,7 +58,7 @@ void ScVectorBatch::draw(const ScWorld& w,const ScDraw& d,ScCameraRect view,floa
             if(emitting) rlEnd();
             constexpr int chunk=192;
             if(rlCheckRenderBatchLimit(chunk)) {
-                if(material) bind_(material);
+                if(custom_) bind_(material);
                 if(profile_) ++profile_->vector_batches;
             }
             rlBegin(RL_TRIANGLES); rlSetTexture(rlGetTextureIdDefault()); room=chunk; emitting=true;

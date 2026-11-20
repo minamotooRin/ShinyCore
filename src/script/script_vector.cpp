@@ -81,12 +81,27 @@ ScDraw paint(lua_State* L,ScVectorDraw& item) {
     if(s.world->draw_count>=static_cast<int>(s.world->draws.size())) luaL_error(L,"draw queue capacity exhausted");
     ScDraw d; d.kind=SC_DRAW_VECTOR; d.color=0xffffffff;
     if(lua_isnoneornil(L,2)) return d;
-    static const char* keys[]={"x","y","scale","angle","layer","color","material",nullptr};
+    static const char* keys[]={"x","y","scale","angle","layer","color","material","stage","emission","feather","unlit",nullptr};
     strict_keys(L,2,keys,"vector paint");
     float_field(L,2,"x",&d.x,-1e6,1e6); float_field(L,2,"y",&d.y,-1e6,1e6);
     float_field(L,2,"scale",&item.scale,.001,4096);
     float_field(L,2,"angle",&d.angle,-1e6,1e6);
     color_field(L,2,"color",&d.color);
+    float_field(L,2,"emission",&d.emission,0,16);
+    float_field(L,2,"feather",&item.feather,1,6);
+    lua_getfield(L,2,"unlit");
+    if(!lua_isnil(L,-1)) {
+        luaL_checktype(L,-1,LUA_TBOOLEAN);
+        d.unlit=lua_toboolean(L,-1)!=0;
+    }
+    lua_pop(L,1);
+    lua_getfield(L,2,"stage");
+    if(!lua_isnil(L,-1)) {
+        const std::string_view stage=luaL_checkstring(L,-1);
+        if(stage!="world"&&stage!="after_post") luaL_error(L,"vector stage must be world or after_post");
+        d.after_post=stage=="after_post";
+    }
+    lua_pop(L,1);
     lua_getfield(L,2,"layer"); d.layered=!lua_isnil(L,-1); lua_pop(L,1);
     int_field(L,2,"layer",&d.layer,-32768,32767);
     lua_getfield(L,2,"material");
@@ -94,6 +109,7 @@ ScDraw paint(lua_State* L,ScVectorDraw& item) {
         d.material=static_cast<std::uint64_t>(luaL_checkinteger(L,-1));
 #ifdef SC_HAS_ADVANCED_RENDER
         auto* material=s.materials?s.materials->find(d.material):nullptr;
+        if(material&&d.after_post&&material->scene_read) luaL_error(L,"after_post vector material cannot read the world snapshot");
         if(!material||material->postprocess) luaL_error(L,"vector paint requires a live surface material");
 #else
         luaL_error(L,"vector material requires advanced rendering");
@@ -104,6 +120,7 @@ ScDraw paint(lua_State* L,ScVectorDraw& item) {
 void enqueue(ScWorld& w,ScDraw& d,ScVectorDraw item) {
     d.vector_index=w.vectors->draws.size();
     w.vectors->draws.push_back(item);
+    w.vectors->has_foreground|=d.after_post;
     w.draws[static_cast<std::size_t>(w.draw_count++)]=d;
 }
 int draw(lua_State* L) {
@@ -176,6 +193,10 @@ ScValue sc_script_vector_contracts() {
         {"ScVectorPaint",record({field("x","number","World origin X."),field("y","number","World origin Y."),
             field("scale","number","Uniform local scale, default one."),field("angle","number","Rotation in radians."),
             field("layer","integer","World layer; omitted draws after layered geometry."),
+            field("unlit","boolean","Keep the authored surface independent of room and point lighting in HDR worlds."),
+            field("feather","number","Native-resolution contour fringe width in output pixels, 1..6."),
+            field("emission","number","Linear added radiance scale 0..16 in HDR worlds."),
+            field("stage","'world'|'after_post'","World pass or display-space foreground using the world camera."),
             field("color","ScColor","Multiplicative RGBA tint."),field("material","integer","Surface material from the advanced build.")})}
     }};
 }

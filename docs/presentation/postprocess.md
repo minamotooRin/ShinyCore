@@ -1,5 +1,15 @@
 # 四 pass 后处理链
 
+## 桌面 GL 的线性 HDR
+
+在项目中设置 `render={resolution="native",hdr=true}` 可启用 RGBA16F 世界、光照与合成目标。表面片元向 `out vec4 finalColor` 写入创作时选择的 sRGB 颜色。引擎解码一次，在线性空间混合，最后为 SDR 屏幕进行色调映射和 sRGB 编码。矢量片元可声明 `in vec2 fragWorldPos` 读取世界坐标，`fragTexCoord` 为提交的局部几何坐标。读取场景的表面材质可以用 `scSceneColor(sample.rgb)` 将线性底色快照转换回创作色域。后处理材质直接读写线性颜色。
+
+矢量 paint 的 `emission=0..16` 表示在表面基色上附加的发光倍数。引擎在同一个绘制命令中将反射色和自发光写入两个颜色附件，透明覆盖与前后次序一致。合成采用 `albedo * illuminance + emission`。可为远景指定 `unlit=true`，让天空或山影保持画师指定的颜色。材质还可定义 `vec3 scSurfaceNormal(vec2 local,vec2 world)`，返回局部单位法线，X 正向朝右，Y 正向朝下，Z 正向朝观察者。引擎随轮廓旋转该法线，根据房间的定向光和最多八个可见点光源的位置、高度和半径调整明暗。`sc.lighting.configure{sun_x=-.55,sun_y=-.70,sun_z=.8,sun_strength=.45}` 可设置定向光。
+
+HDR 链中的中间 pass 使用半宽半高，奇数尺寸向上取整，最后一道为全尺寸。`texture0` 为上道输出，`sc_scene` 为全尺寸线性场景。采样上道像素时使用 `textureSize(texture0,0)`，全场景尺寸可从 `sc_resolution` 获取。在 1920×1080 下，三至四道 HDR 后处理合计使用两个半尺寸和一个全尺寸 RGBA16F 目标，颜色存储量为 23.73 MiB。世界附件另计。浮点 MRT 分配失败或实际分辨率下的 HDR 后处理超过预算时，引擎选择原有 RGBA8 路径并继续检查预算。原生提交后可查 `sc.material.pipeline().hdr_targets` 确认实际格式。
+
+使用 `stage="after_post"` 可在色调映射之后、系统界面之前，沿世界相机绘制前景。前景保持原有图层顺序和同层提交顺序，材质采用呈现色域。`feather=1..6` 控制原生分辨率下矢量外侧渐隐宽度，单位为输出像素。
+
 `SHINY_ADVANCED_RENDER=ON` 提供 `postprocessing` 能力；默认关闭。
 使用带 `postprocess=true` 的材质组成一条最多四 pass 的顺序链：
 

@@ -34,7 +34,7 @@ struct ScVectorEdge { ScVec2 a,b; std::uint32_t ca{0xffffffffu},cb{0xffffffffu};
 struct ScVectorDraw {
     std::uint64_t path{};
     std::size_t first{}, count{};
-    float scale{1};
+    float scale{1},feather{1};
     float left{},top{},right{},bottom{}; // Local bounds including stroke.
 };
 struct ScVectors {
@@ -44,5 +44,6 @@ struct ScVectors {
     std::uint32_t serial{};
     std::size_t edge_used{};
     unsigned rebuilds{};
-    void begin_frame() { draws.clear(); edges.clear(); edge_used=0; rebuilds=0; }
+    bool has_foreground{};
+    void begin_frame() { draws.clear(); edges.clear(); edge_used=0; rebuilds=0; has_foreground=false; }
 };
