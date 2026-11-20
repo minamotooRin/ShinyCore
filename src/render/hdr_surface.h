@@ -8,13 +8,15 @@ inline std::string sc_surface_source(std::string source,bool hdr) {
     const auto version=source.find("#version");
     const auto line=version==std::string::npos?0:source.find('\n',version)+1;
     if(!hdr) {
+        if(source.find("scSurfaceVariant")!=std::string::npos) source.insert(line,"flat in float scSurfaceVariant;\n");
         if(source.find("scSceneColor(")!=std::string::npos)
             source.insert(line,"vec3 scSceneColor(vec3 c){return c;}\n");
         return source;
     }
     std::string header=R"(
 out vec4 scEmissionOut;
-in vec3 scPaint;
+flat in vec3 scPaint;
+flat in float scSurfaceVariant;
 in vec2 scLocalCoord;
 in vec2 scWorldCoord;
 vec3 scSceneColor(vec3 c) {
@@ -33,10 +35,10 @@ uniform int scPointCount;
 uniform vec4 scPointPosition[8],scPointColor[8];
 )";
     source.insert(line,header);
-    source+="\n#undef main\nvoid main(){scArtistMain(); scEmissionOut=vec4(0.,0.,0.,finalColor.a); if(scPaint.x<0.)return;\nvec3 albedo=scLinearColor(finalColor.rgb); float gain=scPaint.x/max(length(scPaint.yz),.0001);\nif(gain>=32.){scEmissionOut.rgb=albedo*(gain-32.);finalColor.rgb=vec3(0.);return;}\nvec3 light=vec3(1.);\n";
+    source+="\n#undef main\nvoid main(){scArtistMain(); scEmissionOut=vec4(0.,0.,0.,finalColor.a); if(scPaint.x<0.)return;\nvec3 albedo=scLinearColor(finalColor.rgb); float gain=scPaint.x;\nif(gain>=32.){scEmissionOut.rgb=albedo*(gain-32.);finalColor.rgb=vec3(0.);return;}\nvec3 light=vec3(1.);\n";
     if(normals) source+=R"(
     vec3 n=normalize(scSurfaceNormal(scLocalCoord,scWorldCoord));
-    vec2 basis=normalize(scPaint.yz);
+    vec2 basis=scPaint.yz;
     n.xy=mat2(basis.x,basis.y,-basis.y,basis.x)*n.xy;
     vec3 sun=normalize(scSun.xyz);
     light+=scSun.w*(max(0.,dot(n,sun))-max(0.,sun.z));

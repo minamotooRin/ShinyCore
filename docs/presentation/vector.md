@@ -45,3 +45,8 @@ sc.vector.strip(edges, {x=40, y=80, layer=-1})
 高级构建允许矢量材质声明 `scene_read=true`。着色器使用 `uniform sampler2D sc_scene` 和 `uniform vec2 sc_resolution`，以 `gl_FragCoord.xy / sc_resolution` 读取背景。每帧首个可见折射图形采样当前世界颜色，后续折射图形共享该快照。前景由图层顺序决定，光照和全屏后处理在世界颜色之后应用。此模式可再使用三个自定义纹理采样器。
 
 Crossing 水渠包含一个带孔桥拱、一条描边和随渡船运动的水面。轻量构建以顶点颜色绘制水体，完整构建增加局部折射。`--profile` 的 vector_batches 记录提交的矢量批次，path_rebuilds 记录绘制期间的路径网格重建，scene_copies 记录背景复制次数。[水渠代码](../../examples/crossing/aqueduct.lua) · [水面着色器](../../examples/crossing/assets/water.frag)
+## 原生 HDR 的矢量批处理
+
+矢量绘制参数 `variant=0..7` 会通过只读片元变量 `scSurfaceVariant` 传递给材质。着色器可以在一次材质绑定中区分树皮、叶片、接触阴影和雾等画法。该值在同一次轮廓或条带提交中保持一致，后置前景也能读取。
+
+在桌面 HDR 模式中，较大的已三角化路径驻留 GPU。重复绘制只更新坐标、旋转、缩放、色调、描边羽化宽度等实例参数。小路径和逐帧变化的条带使用连续顶点缓冲。渲染器保留图层、透明顺序和画面边缘的像素覆盖率。性能记录里的 `cached_vector_vertices` 和 `streamed_vector_vertices` 分别给出两个通道提交的顶点数。开发版可通过环境变量 `SHINY_VECTOR_BACKEND=stream` 或 `rlgl` 做同帧图像与耗时对照。

@@ -11,17 +11,31 @@ in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 in vec4 vertexColor;
 in vec3 vertexNormal;
+in vec4 scPathPose;
+in float scPathFeather;
+in float scPathCoverage;
 uniform mat4 mvp;
 out vec2 fragTexCoord;
 out vec4 fragColor;
 out vec2 fragWorldPos;
 out vec2 scLocalCoord;
 out vec2 scWorldCoord;
-out vec3 scPaint;
+flat out vec3 scPaint;
+flat out float scSurfaceVariant;
 void main() {
+    vec2 position=vertexPosition.xy;
     fragTexCoord=vertexTexCoord; fragColor=vertexColor;
-    fragWorldPos=scWorldCoord=vertexPosition.xy; scLocalCoord=vertexTexCoord; scPaint=vertexNormal;
-    gl_Position=mvp*vec4(vertexPosition,1.0);
+    if(scPathFeather>0.) {
+        vec2 local=position+vertexTexCoord*scPathFeather;
+        fragTexCoord=position; fragColor.a*=scPathCoverage;
+        position=scPathPose.xy+mat2(scPathPose.z,scPathPose.w,-scPathPose.w,scPathPose.z)*local;
+    }
+    fragWorldPos=scWorldCoord=position; scLocalCoord=fragTexCoord;
+    float radius=length(vertexNormal.yz);
+    float packedPaint=abs(vertexNormal.x)/max(radius,.000001);
+    scSurfaceVariant=floor((packedPaint+.0001)/64.);
+    scPaint=vec3(sign(vertexNormal.x)*(packedPaint-64.*scSurfaceVariant),vertexNormal.yz/max(radius,.000001));
+    gl_Position=mvp*vec4(position,vertexPosition.z,1.0);
 })";
 struct Stage {
     GLuint id{};
@@ -53,6 +67,8 @@ void ScGpuShader::compile(const char* fragment_source) {
     candidate.id_=glCreateProgram(); if(!candidate.id_) throw std::runtime_error("cannot create shader program");
     glAttachShader(candidate.id_,vertex.id); glAttachShader(candidate.id_,fragment.id);
     glBindAttribLocation(candidate.id_,0,"vertexPosition"); glBindAttribLocation(candidate.id_,1,"vertexTexCoord"); glBindAttribLocation(candidate.id_,2,"vertexNormal"); glBindAttribLocation(candidate.id_,3,"vertexColor");
+    glBindAttribLocation(candidate.id_,4,"scPathPose"); glBindAttribLocation(candidate.id_,5,"scPathFeather");
+    glBindAttribLocation(candidate.id_,6,"scPathCoverage");
     glBindFragDataLocation(candidate.id_,0,"finalColor");
     glBindFragDataLocation(candidate.id_,1,"scEmissionOut");
     glLinkProgram(candidate.id_);

@@ -24,6 +24,7 @@
 #include "normals.h"
 #include "shader.h"
 #include "hdr_surface.h"
+#include "vector_stream.h"
 #endif
 #ifdef SC_HAS_DEVTOOLS
 #include "../dev/panel.h"
@@ -41,6 +42,7 @@
 #include <stdexcept>
 #include <string.h>
 #include <cstring>
+#include <cstdlib>
 
 namespace {
 constexpr int TEXTURE_CAPACITY=64, LIGHT_RAYS=128, LIGHT_CAPACITY=32;
@@ -62,6 +64,7 @@ struct Backend final {
 #endif
 #ifdef SC_HAS_ADVANCED_RENDER
     ScGpuMaterials materials;
+    ScVectorStream vector_stream;
     struct HdrShaders {
         ScGpuShader display,composite;
         int irradiance{},emission{},lighting{};
@@ -117,7 +120,7 @@ struct Backend final {
         images.reset(); room_images=nullptr; streamed_paths.clear();
 #endif
 #ifdef SC_HAS_ADVANCED_RENDER
-        material_bindings=nullptr; materials.clear(); hdr_shaders.reset(); emission.reset();
+        material_bindings=nullptr; vector_stream.clear(); materials.clear(); hdr_shaders.reset(); emission.reset();
         postprocess.clear(); background.reset();
         occlusion.reset();
         normals.clear();
@@ -557,6 +560,7 @@ bool sc_render_prepare_assets(const ScWorld* world,char* error,size_t error_size
         auto audio=backend.audio.prepare(script?script->audio:nullptr,backend.root);
         if(!audio) { snprintf(error,error_size,"audio: %s",audio.error().c_str()); return false; }
 #ifdef SC_HAS_ADVANCED_RENDER
+        backend.vector_stream.release_meshes();
         backend.hdr_shaders=std::move(hdr_shaders);
         backend.materials=std::move(materials);
         backend.postprocess=std::move(postprocess);
@@ -653,9 +657,22 @@ static void draw_hdr_composite(Texture2D base,Rectangle source,bool lit) {
     EndShaderMode();
 }
 #endif
-static bool bind_vector_material([[maybe_unused]] std::uint64_t id) {
+static ScVectorStream* vector_stream() {
 #ifdef SC_HAS_ADVANCED_RENDER
-    if(!id) return backend.materials.default_surface();
+#ifdef SC_HAS_DEVTOOLS
+    static const bool legacy=[] {
+        const char* mode=std::getenv("SHINY_VECTOR_BACKEND");
+        return mode&&std::strcmp(mode,"rlgl")==0;
+    }();
+    if(legacy) return nullptr;
+#endif
+    if(backend.hdr&&!backend.normals.drawing()) return &backend.vector_stream;
+#endif
+    return nullptr;
+}
+static bool bind_vector_material([[maybe_unused]] std::uint64_t id,[[maybe_unused]] bool direct) {
+#ifdef SC_HAS_ADVANCED_RENDER
+    if(!id) return backend.materials.default_surface(direct);
     Texture2D background{};
     auto* materials=backend.material_bindings;
     const auto slot=static_cast<std::size_t>(id&65535);
@@ -691,7 +708,7 @@ static bool bind_vector_material([[maybe_unused]] std::uint64_t id) {
         }
         background=backend.background->value.texture;
     }
-    return backend.materials.begin(id,texture,background);
+    return backend.materials.begin(id,texture,background,direct);
 #else
     return false;
 #endif
@@ -714,7 +731,7 @@ static void draw_commands(const ScWorld *world,bool screen,float scale=1,Vector2
         BeginScissorMode(static_cast<int>(left),static_cast<int>(top),
                         area.width>0?static_cast<int>(right-left):0,area.height>0?static_cast<int>(bottom-top):0);
     };
-    ScVectorBatch vectors(bind_vector_material,backend.frame_profile);
+    ScVectorBatch vectors(bind_vector_material,backend.frame_profile,vector_stream());
     if(screen) clip(viewport);
     for (std::size_t i=0;i<static_cast<std::size_t>(world->draw_count);i++) {
         const ScDraw *d=&world->draws[i]; if (d->screen!=screen||d->layered) continue;
@@ -846,7 +863,7 @@ static void draw_entities(const ScWorld *world) {
     const auto count=sc_scene_order(*world,backend.scene_order);
     if(!count) throw std::runtime_error(count.error());
     backend.ordered_count=*count;
-    ScVectorBatch vectors(bind_vector_material,backend.frame_profile);
+    ScVectorBatch vectors(bind_vector_material,backend.frame_profile,vector_stream());
     for(std::size_t i=0;i<*count;++i) {
         const auto& item=backend.scene_order[i];
         if(item.kind==ScSceneKind::command&&world->draws[item.index].kind==SC_DRAW_VECTOR) {
@@ -1122,6 +1139,12 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
         profile->path_rebuilds=world->vectors?world->vectors->rebuilds:0;
         backend.gpu_timer.begin(*profile);
     }
+#ifdef SC_HAS_ADVANCED_RENDER
+    if(auto* stream=vector_stream()) {
+        stream->begin_frame();
+        if(world->vectors&&(world->tick&63)==0) stream->prune(*world->vectors);
+    }
+#endif
     backend.alpha=alpha;
     if (key_pressed(KEY_F1)) backend.stats=!backend.stats;
     if (key_pressed(KEY_F2)) backend.hitboxes=!backend.hitboxes;
@@ -1288,7 +1311,7 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
         BeginMode2D(foreground);
         backend.after_post=true;
         {
-            ScVectorBatch vectors(bind_vector_material,backend.frame_profile);
+            ScVectorBatch vectors(bind_vector_material,backend.frame_profile,vector_stream());
             // Reuse the sorted world commands including ties; unlayered commands follow in author order.
             for(const auto& item:std::span(backend.scene_order).first(backend.ordered_count))
                 if(item.kind==ScSceneKind::command&&world->draws[item.index].after_post)
@@ -1340,6 +1363,12 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
         backend.inspector.draw(*script,backend.delta,key_pressed(KEY_F4),key_pressed(KEY_F6),key_pressed(KEY_F7),key_pressed(KEY_F8),inspector_text);
 #endif
     EndDrawing();
+#ifdef SC_HAS_ADVANCED_RENDER
+    if(profile&&vector_stream()) {
+        profile->cached_vector_vertices=backend.vector_stream.cached_vertices;
+        profile->streamed_vector_vertices=backend.vector_stream.submitted-backend.vector_stream.cached_vertices;
+    }
+#endif
     if(profile) {
         backend.gpu_timer.end();
         profile->submit_ms=sc_profile_ms(start);

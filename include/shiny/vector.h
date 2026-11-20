@@ -35,6 +35,7 @@ struct ScVectorDraw {
     std::uint64_t path{};
     std::size_t first{}, count{};
     float scale{1},feather{1};
+    int variant{};
     float left{},top{},right{},bottom{}; // Local bounds including stroke.
 };
 struct ScVectors {

@@ -28,9 +28,15 @@ private:
         ScLightBounds bounds{};
         std::size_t count{};
     };
+    struct Edge {
+        double ax,ay,ex,ey,winding;
+        double hit(double vx,double vy,double nearest) const;
+    };
+    static Edge relative_edge(Point a,Point b,float x,float y);
     std::vector<Polygon> polygons_;
     std::vector<double> angles_;
     std::vector<ScLightPoint> outline_;
+    std::vector<Edge> light_edges_;
     std::size_t count_{},required_{};
     void append(Polygon,ScLightBounds);
     static Polygon shape(float x,float y,float w,float h,int kind,

@@ -81,7 +81,7 @@ ScDraw paint(lua_State* L,ScVectorDraw& item) {
     if(s.world->draw_count>=static_cast<int>(s.world->draws.size())) luaL_error(L,"draw queue capacity exhausted");
     ScDraw d; d.kind=SC_DRAW_VECTOR; d.color=0xffffffff;
     if(lua_isnoneornil(L,2)) return d;
-    static const char* keys[]={"x","y","scale","angle","layer","color","material","stage","emission","feather","unlit",nullptr};
+    static const char* keys[]={"x","y","scale","angle","layer","color","material","stage","emission","feather","unlit","variant",nullptr};
     strict_keys(L,2,keys,"vector paint");
     float_field(L,2,"x",&d.x,-1e6,1e6); float_field(L,2,"y",&d.y,-1e6,1e6);
     float_field(L,2,"scale",&item.scale,.001,4096);
@@ -89,6 +89,7 @@ ScDraw paint(lua_State* L,ScVectorDraw& item) {
     color_field(L,2,"color",&d.color);
     float_field(L,2,"emission",&d.emission,0,16);
     float_field(L,2,"feather",&item.feather,1,6);
+    int_field(L,2,"variant",&item.variant,0,7);
     lua_getfield(L,2,"unlit");
     if(!lua_isnil(L,-1)) {
         luaL_checktype(L,-1,LUA_TBOOLEAN);
@@ -193,6 +194,7 @@ ScValue sc_script_vector_contracts() {
         {"ScVectorPaint",record({field("x","number","World origin X."),field("y","number","World origin Y."),
             field("scale","number","Uniform local scale, default one."),field("angle","number","Rotation in radians."),
             field("layer","integer","World layer; omitted draws after layered geometry."),
+            field("variant","integer","Per-instance shader choice 0..7 (scSurfaceVariant)."),
             field("unlit","boolean","Keep the authored surface independent of room and point lighting in HDR worlds."),
             field("feather","number","Native-resolution contour fringe width in output pixels, 1..6."),
             field("emission","number","Linear added radiance scale 0..16 in HDR worlds."),

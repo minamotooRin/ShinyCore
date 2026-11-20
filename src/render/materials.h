@@ -22,7 +22,7 @@ public:
     void clear() noexcept;
     ScResult<void> sync(ScMaterials*,bool require_all,bool hdr=false);
     void lights(const ScLighting&,const ScWorld&,float alpha);
-    bool default_surface();
+    bool default_surface(bool direct=false);
     bool ready(ScMaterialId) const noexcept;
-    bool begin(ScMaterialId,Texture2D* (*texture)(const char*),Texture2D scene={});
+    bool begin(ScMaterialId,Texture2D* (*texture)(const char*),Texture2D scene={},bool direct=false);
 };

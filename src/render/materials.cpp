@@ -4,6 +4,7 @@
 #include "shiny/core.h"
 #include "external/glad.h"
 #include <rlgl.h>
+#include <raymath.h>
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
@@ -116,20 +117,36 @@ void ScGpuMaterials::lights(const ScLighting& lighting,const ScWorld& world,floa
             static_cast<float>((p.color>>16)&255)*strength,static_cast<float>((p.color>>8)&255)*strength,0};
     }
 }
-bool ScGpuMaterials::default_surface() {
+namespace {
+void direct_vector_program(Shader shader) {
+    glUseProgram(shader.id);
+    const auto mvp=MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection());
+    SetShaderValueMatrix(shader,shader.locs[SHADER_LOC_MATRIX_MVP],mvp);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,rlGetTextureIdDefault());
+}
+}
+bool ScGpuMaterials::default_surface(bool direct) {
     if(!default_surface_) return false;
-    BeginShaderMode(default_surface_->gpu.get()); return true;
+    if(direct) direct_vector_program(default_surface_->gpu.get()); else BeginShaderMode(default_surface_->gpu.get());
+    return true;
 }
 bool ScGpuMaterials::ready(ScMaterialId id) const noexcept {
     const auto slot=id&65535;
     return slot<programs_.size()&&programs_[slot]&&programs_[slot]->material==id;
 }
-bool ScGpuMaterials::begin(ScMaterialId id,Texture2D* (*texture)(const char*),Texture2D scene) {
+bool ScGpuMaterials::begin(ScMaterialId id,Texture2D* (*texture)(const char*),Texture2D scene,bool direct) {
     if(!ready(id)) return false;
     const auto slot=id&65535;
     auto& program=*programs_[slot]; Shader shader=program.gpu.get();
     if((program.postprocess||program.scene_location>=0)&&!scene.id) return false;
-    BeginShaderMode(shader);
+    if(direct) direct_vector_program(shader); else BeginShaderMode(shader);
+    int unit=1;
+    auto sampler=[&](int location,Texture2D image) {
+        if(!direct) { SetShaderValueTexture(shader,location,image); return; }
+        glActiveTexture(GL_TEXTURE0+static_cast<GLenum>(unit));
+        glBindTexture(GL_TEXTURE_2D,image.id); glUniform1i(location,unit++);
+    };
     if(program.sun_location>=0&&program.light_revision!=light_revision_) {
         program.light_revision=light_revision_;
         SetShaderValue(shader,program.sun_location,sun_.data(),SHADER_UNIFORM_VEC4);
@@ -143,7 +160,7 @@ bool ScGpuMaterials::begin(ScMaterialId id,Texture2D* (*texture)(const char*),Te
         const auto& value=program.values[i];
         switch(value.type) {
         case ScUniformType::texture:
-            if(auto* asset=texture(value.texture)) SetShaderValueTexture(shader,program.uniforms[i],*asset);
+            if(auto* asset=texture(value.texture)) sampler(program.uniforms[i],*asset);
             else { EndShaderMode(); return false; }
             break;
         case ScUniformType::integer: case ScUniformType::boolean:
@@ -151,7 +168,8 @@ bool ScGpuMaterials::begin(ScMaterialId id,Texture2D* (*texture)(const char*),Te
         default: SetShaderValue(shader,program.uniforms[i],value.values.data(),static_cast<int>(value.type)); break;
         }
     }
-    if(program.scene_location>=0) SetShaderValueTexture(shader,program.scene_location,scene);
+    if(program.scene_location>=0) sampler(program.scene_location,scene);
+    if(direct) glActiveTexture(GL_TEXTURE0);
     if(program.resolution_location>=0) {
         const float size[]={static_cast<float>(scene.width),static_cast<float>(scene.height)};
         SetShaderValue(shader,program.resolution_location,size,SHADER_UNIFORM_VEC2);
