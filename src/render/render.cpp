@@ -79,7 +79,7 @@ struct Backend final {
     const ScMaterials* material_bindings{}; // Borrowed only during one frame submission.
     ScPostProcess postprocess;
     std::unique_ptr<ScColorTarget> background;
-    bool background_copied{};
+    bool background_copied{},half_scene_read{};
     std::unique_ptr<ScOcclusion> occlusion;
     ScGpuNormals normals;
 #endif
@@ -646,14 +646,14 @@ static void draw_image(const ScDraw* d,float x,float y) {
 #endif
 }
 #ifdef SC_HAS_ADVANCED_RENDER
-static void draw_hdr_composite(Texture2D base,Rectangle source,bool lit) {
+static void draw_hdr_composite(Texture2D base,Rectangle source,bool lit,int width,int height) {
     auto& shader=*backend.hdr_shaders; const auto program=shader.composite.get();
     BeginShaderMode(program);
     const int enabled=lit?1:0;
     SetShaderValue(program,shader.lighting,&enabled,SHADER_UNIFORM_INT);
     SetShaderValueTexture(program,shader.irradiance,backend.light.get().texture);
     SetShaderValueTexture(program,shader.emission,backend.emission.get());
-    DrawTextureRec(base,source,{0,0},WHITE);
+    DrawTexturePro(base,source,{0,0,static_cast<float>(width),static_cast<float>(height)},{0,0},0,WHITE);
     EndShaderMode();
 }
 #endif
@@ -680,9 +680,16 @@ static bool bind_vector_material([[maybe_unused]] std::uint64_t id,[[maybe_unuse
         const auto scene=backend.scene.get();
         if(!backend.background_copied) {
             rlDrawRenderBatchActive();
-            if(!backend.background) {
+            const bool half=backend.hdr&&backend.half_scene_read;
+            const int width=half?(scene.texture.width+1)/2:scene.texture.width;
+            const int height=half?(scene.texture.height+1)/2:scene.texture.height;
+            if(!backend.background||backend.background->value.texture.width!=width||backend.background->value.texture.height!=height) {
                 auto target=std::make_unique<ScColorTarget>();
-                target->open(scene.texture.width,scene.texture.height,backend.hdr,backend.hdr);
+                target->open(width,height,backend.hdr,backend.hdr);
+                if(half) {
+                    SetTextureFilter(scene.texture,TEXTURE_FILTER_BILINEAR);
+                    SetTextureFilter(backend.emission.get(),TEXTURE_FILTER_BILINEAR);
+                }
                 backend.background=std::move(target);
             }
             if(backend.hdr) {
@@ -692,7 +699,7 @@ static bool bind_vector_material([[maybe_unused]] std::uint64_t id,[[maybe_unuse
                 const bool clipped=sc_suspend_scissor();
                 BeginTextureMode(backend.background->value);
                 rlSetBlendFactors(RL_ONE,RL_ZERO,RL_FUNC_ADD); BeginBlendMode(BLEND_CUSTOM);
-                draw_hdr_composite(scene.texture,{0,0,float(scene.texture.width),-float(scene.texture.height)},false);
+                draw_hdr_composite(scene.texture,{0,0,float(scene.texture.width),-float(scene.texture.height)},false,width,height);
                 EndBlendMode(); EndTextureMode();
                 BeginTextureMode(scene); rlSetMatrixModelview(modelview);
                 if(clipped) rlEnableScissorTest();
@@ -708,7 +715,8 @@ static bool bind_vector_material([[maybe_unused]] std::uint64_t id,[[maybe_unuse
         }
         background=backend.background->value.texture;
     }
-    return backend.materials.begin(id,texture,background,direct);
+    const auto target=backend.scene.get().texture;
+    return backend.materials.begin(id,texture,background,direct,{static_cast<float>(target.width),static_cast<float>(target.height)});
 #else
     return false;
 #endif
@@ -1125,7 +1133,7 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
             auto ready=backend.normals.prepare(script->lighting,target_size.width,target_size.height);
             if(!ready) throw std::runtime_error(ready.error());
         }
-        backend.background_copied=false;
+        backend.background_copied=false; backend.half_scene_read=world->half_scene_read;
 #endif
         replacement.commit();
 #ifdef SC_HAS_ADVANCED_RENDER
@@ -1186,7 +1194,7 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     // alpha would darken translucent geometry a second time.
     rlSetBlendFactors(RL_ONE,RL_ZERO,RL_FUNC_ADD); BeginBlendMode(BLEND_CUSTOM);
 #ifdef SC_HAS_ADVANCED_RENDER
-    if(backend.hdr) draw_hdr_composite(backend.scene.get().texture,source,backend.lighting);
+    if(backend.hdr) draw_hdr_composite(backend.scene.get().texture,source,backend.lighting,target_size.width,target_size.height);
     else
 #endif
         DrawTextureRec(backend.scene.get().texture,source,Vector2{0,0},WHITE);

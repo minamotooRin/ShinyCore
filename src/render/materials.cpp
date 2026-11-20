@@ -135,7 +135,7 @@ bool ScGpuMaterials::ready(ScMaterialId id) const noexcept {
     const auto slot=id&65535;
     return slot<programs_.size()&&programs_[slot]&&programs_[slot]->material==id;
 }
-bool ScGpuMaterials::begin(ScMaterialId id,Texture2D* (*texture)(const char*),Texture2D scene,bool direct) {
+bool ScGpuMaterials::begin(ScMaterialId id,Texture2D* (*texture)(const char*),Texture2D scene,bool direct,Vector2 viewport) {
     if(!ready(id)) return false;
     const auto slot=id&65535;
     auto& program=*programs_[slot]; Shader shader=program.gpu.get();
@@ -171,7 +171,8 @@ bool ScGpuMaterials::begin(ScMaterialId id,Texture2D* (*texture)(const char*),Te
     if(program.scene_location>=0) sampler(program.scene_location,scene);
     if(direct) glActiveTexture(GL_TEXTURE0);
     if(program.resolution_location>=0) {
-        const float size[]={static_cast<float>(scene.width),static_cast<float>(scene.height)};
+        const float size[]={viewport.x>0?viewport.x:static_cast<float>(scene.width),
+                            viewport.y>0?viewport.y:static_cast<float>(scene.height)};
         SetShaderValue(shader,program.resolution_location,size,SHADER_UNIFORM_VEC2);
     }
     return true;

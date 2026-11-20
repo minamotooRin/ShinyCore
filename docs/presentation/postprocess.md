@@ -10,6 +10,8 @@ HDR 链中的中间 pass 使用半宽半高，奇数尺寸向上取整，最后�
 
 使用 `stage="after_post"` 可在色调映射之后、系统界面之前，沿世界相机绘制前景。前景保持原有图层顺序和同层提交顺序，材质采用呈现色域。`feather=1..6` 控制原生分辨率下矢量外侧渐隐宽度，单位为输出像素。
 
+折射或水面倒影可在项目中设置 `render.scene_read_scale=0.5`。该设置在 HDR 下将第一次可见折射材质之前的场景制成半宽半高、双线性过滤的快照，奇数尺寸向上取整。底色与未受光／自发光附件一同参与过滤。所有读取材质仍共享同一次快照；`sc_resolution` 始终是完整场景的物理像素尺寸，`gl_FragCoord.xy / sc_resolution` 保持原有采样坐标，`textureSize(sc_scene,0)` 可查询快照尺寸。默认值为 1。RGBA8 回退模式保留完整尺寸。
+
 `SHINY_ADVANCED_RENDER=ON` 提供 `postprocessing` 能力；默认关闭。
 使用带 `postprocess=true` 的材质组成一条最多四 pass 的顺序链：
 

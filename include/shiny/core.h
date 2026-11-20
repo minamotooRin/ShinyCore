@@ -147,7 +147,7 @@ struct ScResource {
 class ScProjectiles;
 struct ScProjectilesDeleter { void operator()(ScProjectiles*) const noexcept; };
 struct ScWorld {
-    bool native_resolution{}, hdr{};
+    bool native_resolution{}, hdr{}, half_scene_read{};
     std::unique_ptr<ScVectors> vectors;
     std::unique_ptr<ScPresentation> presentation;
     std::unique_ptr<ScIdentities> identities = std::make_unique<ScIdentities>(SC_MAX_IDENTITIES);
