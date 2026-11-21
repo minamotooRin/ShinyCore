@@ -21,6 +21,7 @@ out vec2 fragWorldPos;
 out vec2 scLocalCoord;
 out vec2 scWorldCoord;
 flat out vec3 scPaint;
+flat out vec3 scAtlasBasis;
 flat out float scSurfaceVariant;
 void main() {
     vec2 position=vertexPosition.xy;
@@ -31,6 +32,7 @@ void main() {
         position=scPathPose.xy+mat2(scPathPose.z,scPathPose.w,-scPathPose.w,scPathPose.z)*local;
     }
     fragWorldPos=scWorldCoord=position; scLocalCoord=fragTexCoord;
+    scAtlasBasis=vertexNormal;
     float radius=length(vertexNormal.yz);
     float packedPaint=abs(vertexNormal.x)/max(radius,.000001);
     scSurfaceVariant=floor((packedPaint+.0001)/64.);

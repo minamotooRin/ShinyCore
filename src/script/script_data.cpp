@@ -177,9 +177,18 @@ void sc_script_project_load(lua_State* L) {
             const auto* fields=std::get_if<ScValue::Object>(&render->data);
             if(!fields) throw std::runtime_error("project.render expects a table");
             for(const auto& [name,value]:*fields)
-                if(name!="resolution"&&name!="hdr"&&name!="scene_read_scale") throw std::runtime_error("unknown project.render field: "+name);
+                if(name!="resolution"&&name!="hdr"&&name!="scene_read_scale"&&name!="pixel_grid"&&name!="postprocess_scale") throw std::runtime_error("unknown project.render field: "+name);
             if(resolution&&resolution->text()!="native"&&resolution->text()!="pixel")
                 throw std::runtime_error("project.render expects resolution='pixel' or 'native'");
+            if(const auto* grid=render->get("pixel_grid")) {
+                if(!std::holds_alternative<bool>(grid->data)) throw std::runtime_error("project.render.pixel_grid expects boolean");
+                s->world->pixel_grid=grid->boolean();
+            }
+            if(const auto* scale=render->get("postprocess_scale")) {
+                const auto* n=std::get_if<double>(&scale->data);
+                if(!n||(*n!=1.&&*n!=.5)) throw std::runtime_error("project.render.postprocess_scale expects 1 or 0.5");
+                s->world->full_post=*n==1.;
+            }
             if(const auto* scale=render->get("scene_read_scale")) {
                 const auto* number=std::get_if<double>(&scale->data);
                 if(!number||(*number!=1.&&*number!=.5)) throw std::runtime_error("project.render.scene_read_scale expects 1 or 0.5");
@@ -189,7 +198,7 @@ void sc_script_project_load(lua_State* L) {
                 if(!std::holds_alternative<bool>(hdr->data)) throw std::runtime_error("project.render.hdr expects a boolean");
                 s->world->hdr=hdr->boolean();
             }
-            s->world->native_resolution=resolution&&resolution->text()=="native";
+            s->world->native_resolution=s->world->pixel_grid||(resolution&&resolution->text()=="native");
             s->world->camera.pixel_snap=!s->world->native_resolution;
         }
         if(auto id=project->get("id")) {
@@ -317,7 +326,7 @@ ScValue sc_script_data_contracts() {
             field("data_version","integer",false,"Positive save data version; old versions are not accepted.",V{1.0}),
             field("limits","ScProjectLimits",false,"Room capacities, allocated at project load."),
             field("modules","string[]",false,"Up to 32 required build capabilities reported by --api."),
-            field("render","{resolution?:'pixel'|'native',hdr?:boolean,scene_read_scale?:number}",false,"World render target resolution. Defaults to pixel."),
+            field("render","{resolution?:'pixel'|'native',hdr?:boolean,pixel_grid?:boolean,postprocess_scale?:number,scene_read_scale?:number}",false,"World render target resolution. Defaults to pixel."),
             field("display","ScSettingsPatch",false,"Application defaults; valid persisted preferences take precedence."),
             field("stream_indexes","table<string,string>",false,"At most 256 room .lua path to built map .json index mappings; requires streaming.")},
             "Optional project.lua returns a plain data table, not callbacks; unknown fields rejected. Relative paths cannot escape the project.")}

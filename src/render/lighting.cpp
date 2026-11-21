@@ -44,14 +44,18 @@ std::expected<void,const char*> sc_collect_lights(const ScWorld& world,const ScL
     return {};
 }
 const char* ScNormalMaps::find(std::string_view image) const noexcept {
-    for(std::size_t i=0;i<count;++i) if(bindings[i].image==image) return bindings[i].normal.c_str();
+    if(auto* result=binding(image)) return result->normal.c_str();
+    return nullptr;
+}
+const ScNormalBinding* ScNormalMaps::binding(std::string_view image) const noexcept {
+    for(std::size_t i=0;i<count;++i) if(bindings[i].image==image) return &bindings[i];
     return nullptr;
 }
 ScOccluderMode sc_occluder_mode(std::span<const ScOccluderOverride> modes,std::uint64_t entity) noexcept {
     const auto slot=sc_entity_slot(entity);
     return entity&&slot<modes.size()&&modes[slot].entity==entity?modes[slot].mode:ScOccluderMode::body;
 }
-std::expected<void,std::string> sc_normal_bind(const ScWorld& world,ScLighting& lighting,std::string_view image,std::string_view normal) {
+std::expected<void,std::string> sc_normal_bind(const ScWorld& world,ScLighting& lighting,std::string_view image,std::string_view normal,float emission_gain) {
     const ScResource* diffuse=nullptr; const ScResource* normals=nullptr;
     for(const auto& resource:world.resources) if(resource.type=="image") {
         if(resource.name==image) diffuse=&resource;
@@ -61,7 +65,7 @@ std::expected<void,std::string> sc_normal_bind(const ScWorld& world,ScLighting& 
     if(diffuse->image_width!=normals->image_width||diffuse->image_height!=normals->image_height)
         return std::unexpected("normal map dimensions must match its image/atlas exactly");
     // Construct strings before changing the active binding, including replacement.
-    ScNormalBinding binding{diffuse->path,normals->path};
+    ScNormalBinding binding{diffuse->path,normals->path,std::max(0.f,emission_gain),emission_gain>=0};
     if(!lighting.normal_maps) lighting.normal_maps=std::make_unique<ScNormalMaps>();
     auto& maps=*lighting.normal_maps;
     for(std::size_t i=0;i<maps.count;++i) if(maps.bindings[i].image==binding.image) {

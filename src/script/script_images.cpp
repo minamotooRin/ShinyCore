@@ -163,6 +163,10 @@ ScValue sc_script_images_contracts() {
     std::get<ScValue::Object>(layer.data)["type"]=ScValue{std::string("integer")};
     std::get<ScValue::Object>(layer.data)["description"]=ScValue{std::string("Omitted preserves submission order; present joins stable scene sorting and forbids nesting in UI clips.")};
     draw.push_back(std::move(layer));
+    draw.push_back(option("stage","'world'|'after_post'","World foreground is composited after tone mapping and before UI."));
+    draw.push_back(option("unlit","boolean","Bypass room lighting in HDR."));
+    draw.push_back(option("anchor_x","number","Shared image group anchor in world units; requires anchor_y."));
+    draw.push_back(option("anchor_y","number","World anchor Y."));
     draw.push_back(option("material","integer|false","Requires materials capability. Live surface handle or false for builtin shader; omitted inherits image binding."));
     draw.push_back(option("slice","ScImageSlice","Nine-slice source insets. Omitted draws one stretched image; consumes one draw command either way."));
     types.emplace("ScImageSlice",ScValue{ScValue::Object{{"fields",ScValue{std::move(slices)}},

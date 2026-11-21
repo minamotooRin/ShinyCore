@@ -93,9 +93,16 @@ int configure(lua_State* L) {
     if(!value) throw std::invalid_argument(value.error());
     auto* fields=std::get_if<ScValue::Object>(&value->data);
     if(!fields) throw std::invalid_argument("lighting options must be a plain object");
-    float softness=s.lighting.softness; int samples=s.lighting.samples; auto sun=s.lighting.sun;
+    float softness=s.lighting.softness; int samples=s.lighting.samples; auto sun=s.lighting.sun; auto sun_color=s.lighting.sun_color;
     for(const auto& [name,item]:*fields) {
         const auto* number=std::get_if<double>(&item.data);
+        if(name=="sun_color") {
+            auto c=item.text();
+            if(c.size()!=7||c.front()!='#') throw std::invalid_argument("sun_color expects #RRGGBB");
+            auto [end,error]=std::from_chars(c.data()+1,c.data()+c.size(),sun_color,16);
+            if(error!=std::errc{}||end!=c.data()+c.size()) throw std::invalid_argument("invalid sun_color");
+            continue;
+        }
         if(!number||!std::isfinite(*number)) throw std::invalid_argument("lighting."+name+": expected a finite number");
         if(name=="softness"&&*number>=0&&*number<=32) softness=static_cast<float>(*number);
         else if(name=="samples"&&*number>=1&&*number<=8&&*number==std::floor(*number)) samples=static_cast<int>(*number);
@@ -105,7 +112,7 @@ int configure(lua_State* L) {
         else throw std::invalid_argument("invalid lighting option: "+name+" (softness 0..32, samples integer 1..8)");
     }
     if(sun[0]*sun[0]+sun[1]*sun[1]+sun[2]*sun[2]<1e-8f) throw std::invalid_argument("sun direction must be nonzero");
-    s.lighting.sun=sun;
+    s.lighting.sun=sun; s.lighting.sun_color=sun_color;
     s.lighting.softness=softness; s.lighting.samples=samples; s.lighting.presented=false; return 0;
 }
 int normal(lua_State* L) {
@@ -115,7 +122,19 @@ int normal(lua_State* L) {
     std::size_t image_size=0,normal_size=0;
     const char* image=lua_tolstring(L,1,&image_size);
     const char* map=lua_tolstring(L,2,&normal_size);
-    auto bound=sc_normal_bind(*s.world,s.lighting,{image,image_size},{map,normal_size});
+    if(lua_gettop(L)>3) return luaL_error(L,"lighting.normal expects two images and optional emission settings");
+    float gain=-1;
+    if(!lua_isnoneornil(L,3)) {
+        auto options=sc_lua_read(L,3);
+        if(!options) throw std::invalid_argument(options.error());
+        auto* obj=std::get_if<ScValue::Object>(&options->data);
+        if(!obj||obj->size()!=1||!obj->contains("emission_alpha_gain"))
+            throw std::invalid_argument("material atlas requires emission_alpha_gain");
+        auto n=options->get("emission_alpha_gain")->number(-1);
+        if(!(n>=0&&n<=16)) throw std::invalid_argument("emission_alpha_gain outside 0..16");
+        gain=static_cast<float>(n);
+    }
+    auto bound=sc_normal_bind(*s.world,s.lighting,{image,image_size},{map,normal_size},gain);
     if(!bound) throw std::invalid_argument(bound.error());
     return 0;
 }
@@ -138,13 +157,13 @@ int stats(lua_State* L) {
         {"status",V{std::string(!light.error.empty()?"failed":light.presented?"ready":"pending")}}}};
     sc_lua_push(L,s.scratch); return 1;
 }
-constexpr ScLuaParameter options[]={{"options","{softness?:number,samples?:integer,sun_x?:number,sun_y?:number,sun_z?:number,sun_strength?:number}"}};
+constexpr ScLuaParameter options[]={{"options","{softness?:number,samples?:integer,sun_x?:number,sun_y?:number,sun_z?:number,sun_strength?:number,sun_color?:string}"}};
 constexpr ScLuaParameter occluder_parameters[]={{"id","ScEntityId"},{"mode","'body'|'bounds'|'shape'|'none'"}};
 constexpr ScLuaParameter occluder_id[]={{"id","ScEntityId"}};
 const ScLuaContract occluder_contract{occluder_parameters,nullptr,ScLuaPhases::mutate,"project.limits.entities; storage allocated while loading",nullptr,"geometry_shadows"};
 const ScLuaContract occluder_mode_contract{occluder_id,"'body'|'bounds'|'shape'|'none'",ScLuaPhases::read,nullptr,nullptr,"geometry_shadows"};
 constexpr ScLuaParameter point_parameters[]={{"spec","ScPointLight"}};
-constexpr ScLuaParameter normal_parameters[]={{"image","string"},{"normal_map","string"}};
+constexpr ScLuaParameter normal_parameters[]={{"image","string"},{"normal_map","string"},{"options","{emission_alpha_gain:number}",false}};
 const ScLuaContract normal_contract{normal_parameters,nullptr,ScLuaPhases::initialize,"64 image/atlas bindings; matching dimensions; 64 MiB normal-target budget",nullptr,"normal_maps"};
 const ScLuaContract point_contract{point_parameters,nullptr,ScLuaPhases::draw,"32 commands per draw; combined visible budget 32 lights / 16 shadow lights",nullptr,"geometry_shadows"};
 const ScLuaContract configure_contract{options,nullptr,ScLuaPhases::mutate,"softness 0..32 pixels (default 0); samples 1..8 (default 1)",nullptr,"geometry_shadows"};
@@ -152,9 +171,9 @@ const ScLuaContract stats_contract{{},"{softness:number,samples:integer,effectiv
 const ScLuaApi api[]={
     {"occluder",sc_lua_guard<occluder>,"occluder(id,mode)","Choose body (default physical filters), bounds (rotated visual rectangle), shape (stored geometry regardless of physical flags), or none. Does not create/change physics. Generation checks prevent slot reuse from inheriting overrides.",&occluder_contract},
     {"occluder_mode",sc_lua_guard<occluder_mode>,"occluder_mode(id) -> mode","Read the current live entity's presentation-only occlusion mode; defaults to body.",&occluder_mode_contract},
-    {"normal",sc_lua_guard<normal>,"normal(image,normal_map)","Bind a same-size normal image/atlas during initialization; shared by world images, sprites and tiles. Rebinding a source path replaces its previous mapping atomically.",&normal_contract},
+    {"normal",sc_lua_guard<normal>,"normal(image,normal_map[,options])","Bind a same-size tangent RGB normal map. Optional emission_alpha_gain (0..16) uses the alpha channel for linear HDR emission on world image commands.",&normal_contract},
     {"point",sc_lua_guard<point>,"point(spec)","Submit an explicit world point light during draw. Commands clear before every draw; no entity or persistent handle is created. Per-light color, intensity, shadows and quality override inherited settings.",&point_contract},
-    {"configure",sc_lua_guard<configure>,"configure(options)","Atomically patch area-light softness and sample count; glows cast geometry shadows excluding their own body. Settings are presentation-only.",&configure_contract},
+    {"configure",sc_lua_guard<configure>,"configure(options)","Set area-light softness and samples, or directional sun vector, strength and RGB tint for atlas materials.",&configure_contract},
     {"stats",sc_lua_guard<stats>,"stats() -> table","Read settings, budgets, current/last draw point_commands and last native submission usage. Headless status stays pending and native usage counts stay zero.",&stats_contract},
     {nullptr,nullptr,nullptr,nullptr}
 };

@@ -189,11 +189,11 @@ std::size_t ScMaterials::entity_bindings(const ScWorld& world) const noexcept {
     }
     return count;
 }
-ScPostLayout sc_post_layout(size_t passes,int width,int height,bool hdr) noexcept {
+ScPostLayout sc_post_layout(size_t passes,int width,int height,bool hdr,bool full_size) noexcept {
     ScPostLayout layout;
     for(size_t i=0;i<passes;++i) {
-        const bool small=hdr&&i+1<passes;
-        const size_t slot=hdr&&!small?std::min(i,size_t(2)):i%2;
+        const bool small=hdr&&!full_size&&i+1<passes;
+        const size_t slot=hdr&&!full_size&&!small?std::min(i,size_t(2)):i%2;
         layout.slots[i]=slot;
         if(slot<layout.targets) continue;
         auto& size=layout.sizes[slot];
@@ -220,10 +220,10 @@ ScResult<void> ScMaterials::configure_post(const ScWorld& world,const ScValue& v
             if(!material||!material->postprocess) throw std::runtime_error("postprocess requires live postprocess=true materials");
         }
         if(count&&(world.view_width<1||world.view_height<1||world.view_width>8192||world.view_height>8192)) throw std::runtime_error("postprocess dimensions must be 1..8192");
-        const auto bytes=sc_post_layout(count,world.view_width,world.view_height,world.hdr).bytes;
+        const auto bytes=sc_post_layout(count,world.view_width,world.view_height,world.hdr,world.full_post).bytes;
         if(bytes>budget_bytes) throw std::runtime_error("postprocess target budget exceeded (required="+std::to_string(bytes)+", budget="+std::to_string(budget_bytes)+")");
         if(post.revision==SC_ID_MAX) throw std::runtime_error("postprocess revision exhausted");
-        post.passes=passes; post.count=count; post.budget_bytes=budget_bytes; post.required_bytes=bytes; post.hdr=world.hdr;
+        post.passes=passes; post.count=count; post.budget_bytes=budget_bytes; post.required_bytes=bytes; post.hdr=world.hdr; post.full_size=world.full_post;
         ++post.revision; post.presented=false; post.error.clear(); return {};
     } catch(const std::exception& error) { return std::unexpected(std::string("material.postprocess: ")+error.what()); }
 }

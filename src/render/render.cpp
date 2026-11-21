@@ -24,6 +24,7 @@
 #include "normals.h"
 #include "shader.h"
 #include "hdr_surface.h"
+#include "atlas_surface.h"
 #include "vector_stream.h"
 #endif
 #ifdef SC_HAS_DEVTOOLS
@@ -75,6 +76,8 @@ struct Backend final {
         }
     };
     std::unique_ptr<HdrShaders> hdr_shaders;
+    std::unique_ptr<ScAtlasSurface> atlas_surface;
+    const ScLighting* lighting_state{};
     TextureOwner emission;
     const ScMaterials* material_bindings{}; // Borrowed only during one frame submission.
     ScPostProcess postprocess;
@@ -99,14 +102,14 @@ struct Backend final {
     std::array<bool,512> pressed_keys{};
     std::bitset<512> sampled_keys{};
     std::size_t asset_count{};
-    int width{},height{};
+    int width{},height{},minimum_width{},minimum_height{};
     bool debug_keys{};
 #ifdef SC_HAS_DEVTOOLS
     ScDebugPanel inspector;
 #endif
     ScGamepadSelection gamepad;
     bool open{},stats{},hitboxes{},hidden{},lighting{true};
-    bool smooth{}, requested_hdr{}, hdr{}, after_post{}, overlay{};
+    bool pixel_grid{},smooth{}, requested_hdr{}, hdr{}, after_post{}, overlay{};
     bool vsync{true};
     double frame_end{};
     float delta{SC_DT};
@@ -120,7 +123,7 @@ struct Backend final {
         images.reset(); room_images=nullptr; streamed_paths.clear();
 #endif
 #ifdef SC_HAS_ADVANCED_RENDER
-        material_bindings=nullptr; vector_stream.clear(); materials.clear(); hdr_shaders.reset(); emission.reset();
+        material_bindings=nullptr; vector_stream.clear(); materials.clear(); hdr_shaders.reset(); atlas_surface.reset(); lighting_state=nullptr; emission.reset();
         postprocess.clear(); background.reset();
         occlusion.reset();
         normals.clear();
@@ -141,7 +144,7 @@ struct Backend final {
 #ifdef SC_HAS_DEVTOOLS
         inspector=ScDebugPanel{};
 #endif
-        asset_count=0; width=height=0; root[0]=error[0]='\0';pressed_keys.fill(false);sampled_keys.reset();
+        asset_count=0; width=height=minimum_width=minimum_height=0; root[0]=error[0]='\0';pressed_keys.fill(false);sampled_keys.reset();
     }
 } backend;
 } // namespace
@@ -232,19 +235,30 @@ void sc_render_reload_assets(void) {
     backend.audio.reset_voices();
 }
 const char *sc_render_error(void) { return backend.error; }
+static Vector2 minimum_screen_size() {
+    if(!backend.pixel_grid) return {320,180};
+    return {std::ceil(float(backend.width)*float(GetScreenWidth())/float(std::max(1,GetRenderWidth()))),
+            std::ceil(float(backend.height)*float(GetScreenHeight())/float(std::max(1,GetRenderHeight())))};
+}
+static void update_minimum_screen_size() {
+    const auto minimum=minimum_screen_size();
+    if(backend.minimum_width==int(minimum.x)&&backend.minimum_height==int(minimum.y)) return;
+    backend.minimum_width=int(minimum.x); backend.minimum_height=int(minimum.y);
+    SetWindowMinSize(backend.minimum_width,backend.minimum_height);
+}
 bool sc_render_open(const ScWorld *world,const char *root,bool audio,char *error,size_t error_size,bool hidden) {
     backend.close();
-    backend.width=world->view_width; backend.height=world->view_height;
+    backend.width=world->view_width; backend.height=world->view_height; backend.pixel_grid=world->pixel_grid;
     backend.lighting=true;
     backend.hidden=hidden;
     snprintf(backend.root,sizeof(backend.root),"%s",root);
     SetTraceLogCallback(raylib_log); SetTraceLogLevel(LOG_WARNING);
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE|FLAG_VSYNC_HINT|
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE|FLAG_VSYNC_HINT|(backend.pixel_grid?FLAG_WINDOW_HIGHDPI:0)|
         (hidden?(FLAG_WINDOW_HIDDEN|FLAG_WINDOW_UNFOCUSED|FLAG_WINDOW_ALWAYS_RUN):0));
     InitWindow(backend.width*3,backend.height*3,world->title);
     if (!IsWindowReady()) { snprintf(error,error_size,"unable to create native graphics window"); return false; }
     backend.open=true; sc_platform_open(GetWindowHandle()); SetExitKey(KEY_NULL);
-    SetWindowMinSize(320,180); backend.frame_end=GetTime();
+    update_minimum_screen_size(); backend.frame_end=GetTime();
     backend.scene.reset(LoadRenderTexture(backend.width,backend.height));
     backend.light.reset(LoadRenderTexture(backend.width,backend.height));
     backend.final.reset(LoadRenderTexture(backend.width,backend.height));
@@ -268,9 +282,11 @@ ScResult<void> sc_render_settings(const ScSettings& settings) {
     if(backend.hidden && settings.borderless) return std::unexpected("hidden capture requires windowed settings");
     if(IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE)!=settings.borderless) ToggleBorderlessWindowed();
     if(!settings.borderless) {
-        if(GetScreenWidth()!=settings.width||GetScreenHeight()!=settings.height)
-            SetWindowSize(settings.width,settings.height);
-        if(GetScreenWidth()!=settings.width||GetScreenHeight()!=settings.height)
+        const auto minimum=minimum_screen_size();
+        const int width=backend.pixel_grid?std::max(settings.width,int(minimum.x)):settings.width;
+        const int height=backend.pixel_grid?std::max(settings.height,int(minimum.y)):settings.height;
+        if(GetScreenWidth()!=width||GetScreenHeight()!=height) SetWindowSize(width,height);
+        if(GetScreenWidth()!=width||GetScreenHeight()!=height)
             return std::unexpected("window manager rejected the requested resolution");
     }
     if(IsWindowState(FLAG_VSYNC_HINT)!=settings.vsync) {
@@ -278,21 +294,34 @@ ScResult<void> sc_render_settings(const ScSettings& settings) {
     }
     if(IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE)!=settings.borderless)
         return std::unexpected("window manager rejected the requested mode");
-    backend.smooth=settings.smooth;
-    SetTextureFilter(backend.final.get().texture,settings.smooth?TEXTURE_FILTER_BILINEAR:TEXTURE_FILTER_POINT);
+    backend.smooth=settings.smooth&&!backend.pixel_grid;
+    SetTextureFilter(backend.final.get().texture,backend.smooth?TEXTURE_FILTER_BILINEAR:TEXTURE_FILTER_POINT);
     backend.vsync=settings.vsync;
     return {};
 }
-static float viewport_scale() {
-    float fit=std::min(static_cast<float>(std::max(1,GetScreenWidth()))/static_cast<float>(backend.width),
-        static_cast<float>(std::max(1,GetScreenHeight()))/static_cast<float>(backend.height));
-    return !backend.smooth&&fit>=1?std::floor(fit):fit;
+static int grid_scale() {
+    return std::max(1,std::min(GetRenderWidth()/backend.width,GetRenderHeight()/backend.height));
+}
+struct Viewport {
+    Vector2 origin,scale;
+};
+static Viewport viewport(bool client_coordinates) {
+    const float sw=float(GetScreenWidth()),sh=float(GetScreenHeight());
+    if(backend.pixel_grid) {
+        const int rw=std::max(GetRenderWidth(),1),rh=std::max(GetRenderHeight(),1),k=grid_scale();
+        const float sx=client_coordinates?sw/float(rw):1.f,sy=client_coordinates?sh/float(rh):1.f;
+        return {{float((rw-backend.width*k)/2)*sx,float((rh-backend.height*k)/2)*sy},{float(k)*sx,float(k)*sy}};
+    }
+    const float fit=std::min(std::max(sw,1.f)/float(backend.width),std::max(sh,1.f)/float(backend.height));
+    const float scale=!backend.smooth&&fit>=1?std::floor(fit):fit;
+    return {{(sw-float(backend.width)*scale)*.5f,(sh-float(backend.height)*scale)*.5f},{scale,scale}};
 }
 namespace {
 struct SceneSize { int width,height; };
 SceneSize scene_size(const ScWorld& w) {
+    if(w.pixel_grid) { const int k=grid_scale(); return {w.view_width*k,w.view_height*k}; }
     if(!w.native_resolution) return {w.view_width,w.view_height};
-    const float scale=viewport_scale()*float(GetRenderWidth())/float(std::max(GetScreenWidth(),1));
+    const float scale=viewport(true).scale.x*float(GetRenderWidth())/float(std::max(GetScreenWidth(),1));
     return {std::max(1,int(std::lround(float(w.view_width)*scale))),std::max(1,int(std::lround(float(w.view_height)*scale)))};
 }
 struct SceneTargets {
@@ -305,7 +334,7 @@ struct SceneTargets {
 #ifdef SC_HAS_ADVANCED_RENDER
         if(requested&&script&&script->materials) {
             const auto& post=script->materials->post;
-            if(sc_post_layout(post.count,size.width,size.height,true).bytes>post.budget_bytes) requested=false;
+            if(sc_post_layout(post.count,size.width,size.height,true,post.full_size).bytes>post.budget_bytes) requested=false;
         }
 #endif
         if(backend.requested_hdr==requested&&backend.scene.get().texture.width==size.width&&backend.scene.get().texture.height==size.height) return;
@@ -387,11 +416,9 @@ ScDeviceInput sc_render_sample_input() {
     }
     backend.sampled_keys=input.keys;
     auto position=GetMousePosition(),delta=GetMouseDelta(),wheel=GetMouseWheelMoveV();
-    float scaling=viewport_scale();
-    float offset_x=(static_cast<float>(GetScreenWidth())-static_cast<float>(backend.width)*scaling)*.5f;
-    float offset_y=(static_cast<float>(GetScreenHeight())-static_cast<float>(backend.height)*scaling)*.5f;
-    input.mouse_x=(position.x-offset_x)/scaling; input.mouse_y=(position.y-offset_y)/scaling;
-    input.mouse_dx=delta.x/scaling; input.mouse_dy=delta.y/scaling;
+    const auto client=viewport(true);
+    input.mouse_x=(position.x-client.origin.x)/client.scale.x; input.mouse_y=(position.y-client.origin.y)/client.scale.y;
+    input.mouse_dx=delta.x/client.scale.x; input.mouse_dy=delta.y/client.scale.y;
     input.wheel_x=wheel.x; input.wheel_y=wheel.y;
     input.mouse_inside=input.mouse_x>=0&&input.mouse_y>=0&&input.mouse_x<static_cast<float>(backend.width)&&input.mouse_y<static_cast<float>(backend.height);
     for(int i=0;i<5;++i) { if(IsMouseButtonDown(i)) input.mouse_buttons|=1u<<i; if(IsMouseButtonPressed(i)) input.mouse_pressed|=1u<<i; if(IsMouseButtonReleased(i)) input.mouse_released|=1u<<i; }
@@ -437,7 +464,7 @@ ScDeviceInput sc_render_sample_input() {
 }
 static float font_display_scale() {
     const float dpi=static_cast<float>(GetRenderWidth())/static_cast<float>(std::max(1,GetScreenWidth()));
-    return viewport_scale()*dpi;
+    return viewport(true).scale.x*dpi;
 }
 static int font_raster_size(const ScResource& resource,const ScDraw& draw) {
     if(!draw.screen) return resource.size;
@@ -539,6 +566,11 @@ bool sc_render_prepare_assets(const ScWorld* world,char* error,size_t error_size
         if(!compiled) { snprintf(error,error_size,"%s",compiled.error().c_str()); return false; }
         ScPostProcess postprocess;
         ScGpuNormals normals;
+        const auto* maps=script?script->lighting.normal_maps.get():nullptr;
+        const bool material_atlas=maps&&std::ranges::any_of(std::span(maps->bindings).first(maps->count),
+            [](const ScNormalBinding& b){return b.material_atlas;});
+        std::unique_ptr<ScAtlasSurface> atlas;
+        if(world->pixel_grid||material_atlas) atlas=std::make_unique<ScAtlasSurface>();
         auto occlusion=std::make_unique<ScOcclusion>();
         const ScLighting default_lighting; ScLightFrame light_frame;
         auto geometry=collect_occlusion(*occlusion,*world,script?script->lighting:default_lighting,light_frame);
@@ -566,6 +598,7 @@ bool sc_render_prepare_assets(const ScWorld* world,char* error,size_t error_size
         backend.postprocess=std::move(postprocess);
         backend.occlusion=std::move(occlusion);
         backend.normals=std::move(normals);
+        backend.atlas_surface=std::move(atlas);
 #endif
         targets.commit();
         backend.assets=std::move(assets); backend.asset_count=count; backend.fonts=std::move(fonts);
@@ -604,7 +637,48 @@ static std::uint64_t image_material(const char* path) {
     (void)path; return 0;
 #endif
 }
+static Vector2 image_origin(const ScDraw& d,float x,float y) {
+    if(!backend.pixel_grid||d.screen) return {x,y};
+    const Vector2 anchor=d.anchored?Vector2{d.anchor_x,d.anchor_y}:Vector2{x,y};
+    const auto& cam=backend.camera;
+    if(cam.rotation==0) {
+        const float px=(anchor.x-cam.target.x)*cam.zoom+cam.offset.x;
+        const float py=(anchor.y-cam.target.y)*cam.zoom+cam.offset.y;
+        return {x+(std::round(px)-px)/cam.zoom,y+(std::round(py)-py)/cam.zoom};
+    }
+    auto p=GetWorldToScreen2D(anchor,cam);
+    auto snapped=GetScreenToWorld2D({std::round(p.x),std::round(p.y)},cam);
+    return {x+snapped.x-anchor.x,y+snapped.y-anchor.y};
+}
+static void image_geometry(const ScDraw* d,float x,float y,Texture2D* asset) {
+    const auto at=image_origin(*d,x,y); x=at.x;y=at.y;
+    const float sw=d->source_w?d->source_w:static_cast<float>(asset->width);
+    const float sh=d->source_h?d->source_h:static_cast<float>(asset->height);
+    const auto tint=rgba(d->color);
+    rlSetTexture(asset->id); rlBegin(RL_QUADS); rlColor4ub(tint.r,tint.g,tint.b,tint.a);
+    const auto grid=sc_image_grid(*d,sw,sh);
+    const float cosine=cosf(d->angle),sine=sinf(d->angle);
+    const float center_x=x+d->w*.5f,center_y=y+d->h*.5f;
+    constexpr std::size_t corners[4][2]={{0,0},{0,1},{1,1},{1,0}};
+    for(std::size_t row=0;row<static_cast<std::size_t>(grid.y.cells);++row)
+    for(std::size_t column=0;column<static_cast<std::size_t>(grid.x.cells);++column) {
+        if(grid.x.position[column+1]<=grid.x.position[column]||grid.y.position[row+1]<=grid.y.position[row]) continue;
+        for(const auto& corner:corners) {
+            const auto cx=column+corner[0],cy=row+corner[1];
+            float u=grid.x.uv[cx],v=grid.y.uv[cy];
+            if(d->flip_x) u=1-u;
+            if(d->flip_y) v=1-v;
+            if(d->diagonal) std::swap(u,v);
+            rlTexCoord2f((d->source_x+u*sw)/static_cast<float>(asset->width),
+                         (d->source_y+v*sh)/static_cast<float>(asset->height));
+            const float px=grid.x.position[cx]-d->w*.5f,py=grid.y.position[cy]-d->h*.5f;
+            rlVertex2f(center_x+cosine*px-sine*py,center_y+sine*px+cosine*py);
+        }
+    }
+    rlEnd();
+}
 static void draw_image(const ScDraw* d,float x,float y) {
+    if(d->after_post!=backend.after_post) return;
 #ifdef SC_HAS_ADVANCED_RENDER
     const auto material=d->material?d->material:d->default_material?image_material(d->text):0;
     bool own_shader=false;
@@ -615,36 +689,77 @@ static void draw_image(const ScDraw* d,float x,float y) {
     } else if(backend.hdr&&!backend.overlay) own_shader=backend.materials.default_surface();
 #endif
     if(auto* asset=texture(d->text)) {
-        const float sw=d->source_w?d->source_w:static_cast<float>(asset->width);
-        const float sh=d->source_h?d->source_h:static_cast<float>(asset->height);
-        const auto tint=rgba(d->color);
-        rlSetTexture(asset->id); rlBegin(RL_QUADS); rlColor4ub(tint.r,tint.g,tint.b,tint.a);
-        const auto grid=sc_image_grid(*d,sw,sh);
-        const float cosine=cosf(d->angle),sine=sinf(d->angle);
-        const float center_x=x+d->w*.5f,center_y=y+d->h*.5f;
-        constexpr std::size_t corners[4][2]={{0,0},{0,1},{1,1},{1,0}};
-        for(std::size_t row=0;row<static_cast<std::size_t>(grid.y.cells);++row)
-        for(std::size_t column=0;column<static_cast<std::size_t>(grid.x.cells);++column) {
-            if(grid.x.position[column+1]<=grid.x.position[column]||grid.y.position[row+1]<=grid.y.position[row]) continue;
-            for(const auto& corner:corners) {
-                const auto cx=column+corner[0],cy=row+corner[1];
-                float u=grid.x.uv[cx],v=grid.y.uv[cy];
-                if(d->flip_x) u=1-u;
-                if(d->flip_y) v=1-v;
-                if(d->diagonal) std::swap(u,v);
-                rlTexCoord2f((d->source_x+u*sw)/static_cast<float>(asset->width),
-                             (d->source_y+v*sh)/static_cast<float>(asset->height));
-                const float px=grid.x.position[cx]-d->w*.5f,py=grid.y.position[cy]-d->h*.5f;
-                rlVertex2f(center_x+cosine*px-sine*py,center_y+sine*px+cosine*py);
-            }
-        }
-        rlEnd(); rlSetTexture(0);
+        if(d->after_post) rlNormal3f(-1,1,0); else if(d->unlit) rlNormal3f(33,1,0);
+        image_geometry(d,x,y,asset); rlSetTexture(0);
+        if(d->after_post||d->unlit) rlNormal3f(0,1,0);
     }
 #ifdef SC_HAS_ADVANCED_RENDER
     if(backend.normals.drawing()) backend.normals.surface();
     else if(own_shader) EndShaderMode();
 #endif
 }
+class AtlasBatch {
+#ifdef SC_HAS_ADVANCED_RENDER
+    Texture2D* color_{};
+    const ScNormalBinding* binding_{};
+    int pass_{};
+    bool unlit_{};
+    void bind() {
+        auto& surface=*backend.atlas_surface; auto shader=surface.gpu.get();
+        BeginShaderMode(shader);
+        const int mapped=binding_?1:0,unlit=unlit_?1:0;
+        const float gain=binding_?binding_->emission_gain:0;
+        SetShaderValue(shader,surface.mode,&pass_,SHADER_UNIFORM_INT);
+        SetShaderValue(shader,surface.mapped,&mapped,SHADER_UNIFORM_INT);
+        SetShaderValue(shader,surface.unlit,&unlit,SHADER_UNIFORM_INT);
+        SetShaderValue(shader,surface.gain,&gain,SHADER_UNIFORM_FLOAT);
+        const auto& lights=*backend.lighting_state;
+        SetShaderValue(shader,surface.sun,lights.sun.data(),SHADER_UNIFORM_VEC4);
+        const auto c=lights.sun_color;
+        const float tint[]={float((c>>16)&255)/255.f,float((c>>8)&255)/255.f,float(c&255)/255.f};
+        SetShaderValue(shader,surface.sun_color,tint,SHADER_UNIFORM_VEC3);
+        if(binding_) SetShaderValueTexture(shader,surface.material,*texture(binding_->normal.c_str()));
+    }
+#endif
+public:
+    ~AtlasBatch(){finish();}
+    void finish() {
+#ifdef SC_HAS_ADVANCED_RENDER
+        if(!color_) return;
+        EndShaderMode(); rlSetTexture(0); rlNormal3f(0,1,0); color_=nullptr;
+        if(backend.normals.drawing()) backend.normals.surface();
+#endif
+    }
+    bool draw([[maybe_unused]] const ScDraw& d) {
+#ifdef SC_HAS_ADVANCED_RENDER
+        if(d.after_post!=backend.after_post) return true;
+        if(!backend.atlas_surface||!backend.lighting_state||d.screen||d.material||
+            (d.default_material&&image_material(d.text))) return false;
+        auto* maps=backend.lighting_state->normal_maps.get();
+        const auto* material=maps?maps->binding(d.text):nullptr;
+        if(!backend.pixel_grid&&!(material&&material->material_atlas)) return false;
+        const float sine=std::abs(std::sin(d.angle)),cosine=std::abs(std::cos(d.angle));
+        const float extent=(cosine*d.w+sine*d.h)*.5f;
+        const float height=(sine*d.w+cosine*d.h)*.5f;
+        if(!visible(d.x+d.w*.5f-extent-1,d.y+d.h*.5f-height-1,extent*2+2,height*2+2)) return true;
+        auto* asset=texture(d.text);
+        if(!asset) return true;
+        const int pass=backend.after_post?2:backend.normals.drawing()?1:backend.hdr?0:3;
+        if(color_!=asset||binding_!=material||pass_!=pass||unlit_!=d.unlit) {
+            finish(); color_=asset; binding_=material;pass_=pass;unlit_=d.unlit;
+            rlBegin(RL_QUADS); rlEnd(); rlSetTexture(asset->id); bind();
+        }
+        if(rlCheckRenderBatchLimit(36)) bind();
+        const auto basis=sc_normal_basis(d.flip_x,d.flip_y,d.diagonal,d.angle+(pass_==1?backend.view.rotation:0));
+        rlNormal3f(basis[0],basis[1],basis[0]*basis[3]-basis[1]*basis[2]);
+        image_geometry(&d,d.x,d.y,asset);
+        return true;
+#else
+        return false;
+#endif
+    }
+};
+
 #ifdef SC_HAS_ADVANCED_RENDER
 static void draw_hdr_composite(Texture2D base,Rectangle source,bool lit,int width,int height) {
     auto& shader=*backend.hdr_shaders; const auto program=shader.composite.get();
@@ -730,21 +845,30 @@ static void draw_vector(ScVectorBatch& batch,const ScWorld& w,const ScDraw& draw
     if(draw.after_post!=backend.after_post) return;
     batch.draw(w,draw,backend.view.visible,backend.camera.zoom,normals,backend.hdr&&!normals);
 }
+static void scissor(int x,int y,int width,int height,bool screen) {
+    if(backend.pixel_grid&&screen) {
+        // Grid UI already uses physical framebuffer pixels. raylib's screen scissor would apply DPI again.
+        rlDrawRenderBatchActive(); rlEnableScissorTest(); rlScissor(x,GetRenderHeight()-y-height,width,height);
+    } else BeginScissorMode(x,y,width,height);
+}
 static void draw_commands(const ScWorld *world,bool screen,float scale=1,Vector2 origin={}) {
     std::array<Rectangle,32> clips{}; size_t depth=0;
     const Rectangle viewport{0,0,static_cast<float>(backend.width),static_cast<float>(backend.height)};
     auto clip=[&](Rectangle area) {
         const float left=std::floor(origin.x+area.x*scale),top=std::floor(origin.y+area.y*scale);
         const float right=std::ceil(origin.x+(area.x+area.width)*scale),bottom=std::ceil(origin.y+(area.y+area.height)*scale);
-        BeginScissorMode(static_cast<int>(left),static_cast<int>(top),
-                        area.width>0?static_cast<int>(right-left):0,area.height>0?static_cast<int>(bottom-top):0);
+        scissor(static_cast<int>(left),static_cast<int>(top),area.width>0?static_cast<int>(right-left):0,
+                area.height>0?static_cast<int>(bottom-top):0,screen);
     };
     ScVectorBatch vectors(bind_vector_material,backend.frame_profile,vector_stream());
+    AtlasBatch atlas;
     if(screen) clip(viewport);
     for (std::size_t i=0;i<static_cast<std::size_t>(world->draw_count);i++) {
         const ScDraw *d=&world->draws[i]; if (d->screen!=screen||d->layered) continue;
-        if(d->kind==SC_DRAW_VECTOR) { draw_vector(vectors,*world,*d); continue; }
+        if(d->kind==SC_DRAW_VECTOR) { atlas.finish(); draw_vector(vectors,*world,*d); continue; }
         vectors.finish();
+        if(d->kind==SC_DRAW_IMAGE&&atlas.draw(*d)) continue;
+        atlas.finish();
         float x=screen?std::floor(d->x):position(d->x),y=screen?std::floor(d->y):position(d->y);
 #ifdef SC_HAS_ADVANCED_RENDER
         const bool simple_hdr=!screen&&backend.hdr&&!backend.normals.drawing()&&
@@ -872,12 +996,21 @@ static void draw_entities(const ScWorld *world) {
     if(!count) throw std::runtime_error(count.error());
     backend.ordered_count=*count;
     ScVectorBatch vectors(bind_vector_material,backend.frame_profile,vector_stream());
+    AtlasBatch atlas;
     for(std::size_t i=0;i<*count;++i) {
         const auto& item=backend.scene_order[i];
+#ifdef SC_HAS_ADVANCED_RENDER
+        if(backend.pixel_grid&&item.kind==ScSceneKind::entity) {
+            const auto& e=world->entities[item.index];
+            if(!(e.color&255)&&(!backend.material_bindings||!backend.material_bindings->entity_material(e))) continue;
+        }
+#endif
         if(item.kind==ScSceneKind::command&&world->draws[item.index].kind==SC_DRAW_VECTOR) {
-            draw_vector(vectors,*world,world->draws[item.index]); continue;
+            atlas.finish(); draw_vector(vectors,*world,world->draws[item.index]); continue;
         }
         vectors.finish();
+        if(item.kind==ScSceneKind::command&&world->draws[item.index].kind==SC_DRAW_IMAGE&&atlas.draw(world->draws[item.index])) continue;
+        atlas.finish();
         if(item.kind==ScSceneKind::map) { draw_layer(world,world->layers[item.index]); continue; }
         if(item.kind==ScSceneKind::command) {
             const auto& draw=world->draws[item.index];
@@ -1107,6 +1240,7 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     if(backend.images) backend.images->collect();
 #endif
     auto start=profile?ScProfileClock::now():ScProfileClock::time_point{};
+    if(backend.pixel_grid&&IsWindowResized()) update_minimum_screen_size();
     const float font_scale=font_display_scale();
     if(backend.font_scale!=font_scale) {
         // Resize replaces raster variants instead of retaining every old window size.
@@ -1115,7 +1249,8 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     }
 #ifdef SC_HAS_ADVANCED_RENDER
     backend.material_bindings=script?script->materials.get():nullptr;
-    struct FrameBindings { ~FrameBindings() { backend.material_bindings=nullptr; } } binding_scope;
+    backend.lighting_state=script?&script->lighting:nullptr;
+    struct FrameBindings { ~FrameBindings() { backend.material_bindings=nullptr; backend.lighting_state=nullptr; } } binding_scope;
 
 #endif
 #ifndef SC_HAS_DEVTOOLS
@@ -1290,42 +1425,52 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     }
 #endif
     if(world->clipboard_write) { SetClipboardText(world->clipboard_out.data()); world->clipboard_write=false; }
-    float input_scale=viewport_scale();
-    sc_platform_text_position(static_cast<int>(world->text_x*input_scale+(static_cast<float>(GetScreenWidth())-static_cast<float>(backend.width)*input_scale)*.5f),static_cast<int>(world->text_y*input_scale+(static_cast<float>(GetScreenHeight())-static_cast<float>(backend.height)*input_scale)*.5f),world->text_focus);
+    const auto client=viewport(true);
+    sc_platform_text_position(int(world->text_x*client.scale.x+client.origin.x),int(world->text_y*client.scale.y+client.origin.y),world->text_focus);
+    const auto output=viewport(false);
+    const auto origin=output.origin;
+    const float scale=output.scale.x,width=float(backend.width)*scale,height=float(backend.height)*output.scale.y;
     BeginDrawing(); ClearBackground(Color{4,8,12,255});
-    int sw=GetScreenWidth(),sh=GetScreenHeight();
-    float scale=viewport_scale();
-    float width=static_cast<float>(backend.width)*scale,height=static_cast<float>(backend.height)*scale;
+    if(backend.pixel_grid) {
+        // Make screen quads, cameras and scissor use the same physical units on HiDPI monitors.
+        rlMatrixMode(RL_PROJECTION); rlPushMatrix(); rlLoadIdentity();
+        rlOrtho(0,GetRenderWidth(),GetRenderHeight(),0,0,1);
+        rlMatrixMode(RL_MODELVIEW); rlLoadIdentity();
+    }
     rlSetBlendFactors(RL_ONE,RL_ZERO,RL_FUNC_ADD); BeginBlendMode(BLEND_CUSTOM);
 #ifdef SC_HAS_ADVANCED_RENDER
     if(backend.hdr) BeginShaderMode(backend.hdr_shaders->display.get());
 #endif
-    DrawTexturePro(presentation,source,Rectangle{((float)sw-width)*.5f,((float)sh-height)*.5f,width,height},Vector2{0,0},0,WHITE);
+    DrawTexturePro(presentation,source,Rectangle{origin.x,origin.y,width,height},Vector2{0,0},0,WHITE);
     EndBlendMode();
 #ifdef SC_HAS_ADVANCED_RENDER
     if(backend.hdr) EndShaderMode();
 #endif
     // UI is composited at window resolution; the pixel scene stays at its authored resolution.
-    const Vector2 origin{(static_cast<float>(sw)-width)*.5f,(static_cast<float>(sh)-height)*.5f};
+
     const Camera2D overlay_camera{origin,{0,0},0,scale};
     auto clip_overlay=[&]() {
-        BeginScissorMode(static_cast<int>(std::floor(origin.x)),static_cast<int>(std::floor(origin.y)),
-                        static_cast<int>(std::ceil(width)),static_cast<int>(std::ceil(height)));
+        scissor(int(std::floor(origin.x)),int(std::floor(origin.y)),int(std::ceil(width)),int(std::ceil(height)),true);
     };
     clip_overlay();
-    if(world->vectors&&world->vectors->has_foreground) {
+    if(world->image_foreground||(world->vectors&&world->vectors->has_foreground)) {
         Camera2D foreground{{origin.x+view.offset.x*scale,origin.y+view.offset.y*scale},
             {view.center.x,view.center.y},backend.camera.rotation,view.zoom*scale};
         BeginMode2D(foreground);
         backend.after_post=true;
         {
             ScVectorBatch vectors(bind_vector_material,backend.frame_profile,vector_stream());
+            AtlasBatch atlas;
+            auto foreground_draw=[&](const ScDraw& d) {
+                if(d.kind==SC_DRAW_VECTOR){atlas.finish();draw_vector(vectors,*world,d);}
+                else {vectors.finish(); if(!atlas.draw(d)){atlas.finish();draw_image(&d,d.x,d.y);}}
+            };
             // Reuse the sorted world commands including ties; unlayered commands follow in author order.
             for(const auto& item:std::span(backend.scene_order).first(backend.ordered_count))
                 if(item.kind==ScSceneKind::command&&world->draws[item.index].after_post)
-                    draw_vector(vectors,*world,world->draws[item.index]);
+                    foreground_draw(world->draws[item.index]);
             for(int i=0;i<world->draw_count;i++)
-                if(world->draws[i].after_post&&!world->draws[i].layered) draw_vector(vectors,*world,world->draws[i]);
+                if(world->draws[i].after_post&&!world->draws[i].layered) foreground_draw(world->draws[i]);
         }
         backend.after_post=false;
         EndMode2D();
@@ -1366,6 +1511,7 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     EndMode2D();
     // raylib is built with custom frame control; EndDrawing only submits.
     EndScissorMode();
+    if(backend.pixel_grid) { rlMatrixMode(RL_PROJECTION); rlPopMatrix(); rlMatrixMode(RL_MODELVIEW); }
 #ifdef SC_HAS_DEVTOOLS
     if(script)
         backend.inspector.draw(*script,backend.delta,key_pressed(KEY_F4),key_pressed(KEY_F6),key_pressed(KEY_F7),key_pressed(KEY_F8),inspector_text);

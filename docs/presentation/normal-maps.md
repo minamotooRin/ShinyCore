@@ -17,7 +17,11 @@ sc.lighting.point{x=160,y=80,radius=240,height=48,color="#FFE7BF"}
 世界图像命令、实体精灵帧和 Tiled 图块使用同一关系；流式地图通过 sc.image 绘制
 时同样适用。图集区域沿用颜色图的 UV，翻转、对角交换和精灵旋转同时变换法线 XY。
 非均匀缩放不重新塑造表面凹凸。RGB 从 [0,1] 解码为 [-1,1]：+X 向右，+Y 向下，
-+Z 朝向观察者；需要反向绿色通道的素材应离线转换。法线图 alpha 不参与计算。
++Z 朝向观察者；需要反向绿色通道的素材应离线转换。两参数绑定保留普通法线图的用法，忽略 alpha。
+
+需要逐像素自发光时，用第三个参数绑定材质图集，例如 `sc.lighting.normal("color_atlas","material_atlas",{emission_alpha_gain=4})`。增益范围为 0 到 16。材质 RGB 是未经伽马转换的方向数据，alpha 是自发光强度。生成 RGBA 素材时应保留透明像素的法线 RGB。颜色图及 tint 的透明度控制两个 HDR 附件上的覆盖，允许树枝、雾与其他半透明图层连续遮挡发光。发光颜色为线性底色乘以材质 alpha 与增益。未受光像素仍可自发光。
+
+用 `sc.lighting.configure{sun_x=-.6,sun_y=-.5,sun_z=.7,sun_strength=.45,sun_color="#FFD49D"}` 设置图集的方向光。在 update 调整方向即可移动受光面。动态点光沿用 `sc.lighting.point`，法线仅在逐光源照明中参与一次。
 
 启用绑定后，渲染器按现有世界绘制顺序生成一个逻辑画布尺寸的 RGBA8 法线目标。
 颜色图 alpha 与绘制 tint alpha 决定表面覆盖；普通图像、文字和几何也覆盖下层

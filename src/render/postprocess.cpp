@@ -26,7 +26,7 @@ ScResult<void> ScPostProcess::prepare(ScPostChain& post,int width,int height,boo
     if(failed_revision_==post.revision&&width==failed_width_&&height==failed_height_&&hdr==failed_hdr_) { report(post); return std::unexpected(allocation_error_); }
     try {
         if(width<1||height<1||width>8192||height>8192) throw std::runtime_error("postprocess dimensions must be 1..8192");
-        const auto layout=sc_post_layout(post.count,width,height,hdr);
+        const auto layout=sc_post_layout(post.count,width,height,hdr,post.full_size);
         post.required_bytes=layout.bytes;
         if(layout.bytes>post.budget_bytes) throw std::runtime_error("postprocess target budget exceeded");
         std::array<std::unique_ptr<ScColorTarget>,3> candidates;
@@ -57,7 +57,7 @@ Texture2D ScPostProcess::apply(Texture2D scene,ScMaterials* materials,ScGpuMater
     for(size_t i=0;i<post.count;++i)
         if(!programs.ready(post.passes[i])) return fail("postprocess pass "+std::to_string(i+1)+" has no valid GPU program");
     Texture2D input=scene;
-    const auto layout=sc_post_layout(post.count,scene.width,scene.height,hdr);
+    const auto layout=sc_post_layout(post.count,scene.width,scene.height,hdr,post.full_size);
     for(size_t i=0;i<post.count;++i) {
         auto& target=targets_[layout.slots[i]]->value;
         BeginTextureMode(target); ClearBackground(BLANK);

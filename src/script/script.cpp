@@ -663,8 +663,22 @@ static int api_image(lua_State* L) {
     std::snprintf(draw.text,sizeof draw.text,"%s",resource->path.c_str());
     draw.x=number_at(L,2,-1e6,1e6); draw.y=number_at(L,3,-1e6,1e6); draw.w=number_at(L,4,0,4096); draw.h=number_at(L,5,0,4096);
     if(lua_istable(L,6)) {
-        static const char* keys[]={"source_x","source_y","source_w","source_h","angle","flip_x","flip_y","diagonal","color","screen","layer","material","slice",nullptr};
+        static const char* keys[]={"source_x","source_y","source_w","source_h","angle","flip_x","flip_y","diagonal","color","screen","layer","material","slice","stage","unlit","anchor_x","anchor_y",nullptr};
         strict_keys(L,6,keys,"image options");
+        lua_getfield(L,6,"stage"); if(!lua_isnil(L,-1)) {
+            const std::string_view stage=luaL_checkstring(L,-1);
+            if(stage!="world"&&stage!="after_post") return luaL_error(L,"image stage expects world or after_post");
+            draw.after_post=stage=="after_post";
+        }
+        lua_pop(L,1); lua_getfield(L,6,"unlit");
+        if(!lua_isnil(L,-1)) { luaL_checktype(L,-1,LUA_TBOOLEAN); draw.unlit=lua_toboolean(L,-1)!=0; }
+        lua_pop(L,1); lua_getfield(L,6,"anchor_x"); draw.anchored=!lua_isnil(L,-1); lua_pop(L,1);
+        lua_getfield(L,6,"anchor_y"); const bool has_y=!lua_isnil(L,-1); lua_pop(L,1);
+        if(has_y!=draw.anchored) return luaL_error(L,"image anchor expects both anchor_x and anchor_y");
+        if(draw.anchored) {
+            float_field(L,6,"anchor_x",&draw.anchor_x,-1e6,1e6);
+            float_field(L,6,"anchor_y",&draw.anchor_y,-1e6,1e6);
+        }
         lua_getfield(L,6,"material");
         if(!lua_isnil(L,-1)) {
 #ifdef SC_HAS_ADVANCED_RENDER
@@ -711,6 +725,8 @@ static int api_image(lua_State* L) {
         lua_getfield(L,6,"layer");
         if(!lua_isnil(L,-1)) { draw.layered=true; draw.layer=static_cast<int>(integer_at(L,-1,-32768,32767)); }
         lua_pop(L,1);
+        if(draw.after_post&&draw.screen) return luaL_error(L,"after_post requires a world-space image");
+        script_of(L)->world->image_foreground|=draw.after_post;
         push_draw(L,draw,7);
     } else push_draw(L,draw,6);
     return 0;
@@ -1205,6 +1221,7 @@ bool sc_script_ui_update(ScScript* script,float dt,const ScDeviceInput& input) {
 bool sc_script_draw(ScScript *script, float alpha) {
     if (!script || !script->world) return false;
     script->world->draw_count = 0;
+    script->world->image_foreground=false;
     if(script->world->vectors) script->world->vectors->begin_frame();
 #ifdef SC_HAS_ADVANCED_RENDER
     script->lighting.point_count=0;

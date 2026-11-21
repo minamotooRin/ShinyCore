@@ -74,7 +74,8 @@ struct ScDraw {
     std::uint64_t material{};
     std::size_t vector_index{};
     bool default_material{true}, after_post{}, unlit{};
-    float emission{};
+    float emission{},anchor_x{},anchor_y{};
+    bool anchored{};
     ScDrawKind kind{SC_DRAW_RECT};
     float x{}, y{}, w{}, h{};
     std::uint32_t color{};
@@ -147,7 +148,7 @@ struct ScResource {
 class ScProjectiles;
 struct ScProjectilesDeleter { void operator()(ScProjectiles*) const noexcept; };
 struct ScWorld {
-    bool native_resolution{}, hdr{}, half_scene_read{};
+    bool native_resolution{}, hdr{}, half_scene_read{},pixel_grid{},full_post{},image_foreground{};
     std::unique_ptr<ScVectors> vectors;
     std::unique_ptr<ScPresentation> presentation;
     std::unique_ptr<ScIdentities> identities = std::make_unique<ScIdentities>(SC_MAX_IDENTITIES);

@@ -34,6 +34,19 @@ options 必须是无元表的普通表，未知字段被拒绝：
 分层图片不能嵌套在 `sc.clip` 中，draw 校验会拒绝，避免重排后裁剪失效。
 普通 UI 图片不要指定 layer。排序暂存区在房间资源准备时分配，逐帧复用。
 
+## 像素图集与前景
+
+原生采样使用最近邻过滤。设置 `render.pixel_grid=true` 后，世界图片在相机变换之后对齐输出物理像素。组合角色的所有图层可传相同的世界锚点，保留头发、阴影与手持物之间的相对偏移。省略两项锚点时采用该图左上角。在三倍视口，角色可逐个物理像素移动，即每次三分之一逻辑像素。
+
+```lua
+sc.image("witch", x-8, y-24, 16, 24, {
+    layer=20, anchor_x=x, anchor_y=y, source_x=16, source_y=0, source_w=16, source_h=24
+})
+sc.image("fern", fx, fy, 32, 36, {layer=40, stage="after_post", unlit=true})
+```
+
+`unlit=true` 使 HDR 世界图片的底色独立于环境与点光。世界前景使用 `stage="after_post"`，在后处理和屏幕色调映射完成后随世界相机绘制。其间按 layer 与提交顺序排列。连续使用同一对图集、同一照明选项的普通世界图片共享一次着色器绑定。
+
 ## 九宫格面板
 
 ```lua

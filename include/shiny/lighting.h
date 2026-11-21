@@ -17,11 +17,12 @@ struct ScPointLight {
     std::uint64_t ignore{};
     bool shadows{true};
 };
-struct ScNormalBinding { std::string image,normal; };
+struct ScNormalBinding { std::string image,normal; float emission_gain{}; bool material_atlas{}; };
 struct ScNormalMaps {
     std::array<ScNormalBinding,64> bindings;
     std::size_t count{};
     const char* find(std::string_view image) const noexcept;
+    const ScNormalBinding* binding(std::string_view image) const noexcept;
 };
 enum class ScOccluderMode : std::uint8_t { body,bounds,shape,none };
 struct ScOccluderOverride { std::uint64_t entity{}; ScOccluderMode mode{}; };
@@ -30,6 +31,7 @@ struct ScOccluderOverride { std::uint64_t entity{}; ScOccluderMode mode{}; };
 struct ScLighting {
     static constexpr std::size_t occluder_capacity=8192, light_capacity=32, shadow_capacity=16;
     std::array<float,4> sun{-.55f,-.70f,.80f,.45f}; // Direction towards the light, plus diffuse strength.
+    std::uint32_t sun_color{0xffffff};
     float softness{}; // Area-light source radius in authored pixels.
     int samples{1};
     std::array<ScPointLight,light_capacity> points{};
@@ -50,7 +52,7 @@ struct ScLightFrame {
 // Pure presentation preflight, shared by headless drawing and native submission.
 // Failure clears output; no partial light frame is consumed.
 std::expected<void,const char*> sc_collect_lights(const ScWorld&,const ScLighting&,ScLightFrame&,float alpha=1);
-std::expected<void,std::string> sc_normal_bind(const ScWorld&,ScLighting&,std::string_view image,std::string_view normal);
+std::expected<void,std::string> sc_normal_bind(const ScWorld&,ScLighting&,std::string_view image,std::string_view normal,float emission_gain=-1);
 // Column-major tangent-to-world XY basis, matching the renderer's UV operations.
 std::array<float,4> sc_normal_basis(bool flip_x,bool flip_y,bool diagonal,float angle);
 ScOccluderMode sc_occluder_mode(std::span<const ScOccluderOverride>,std::uint64_t entity) noexcept;
