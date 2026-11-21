@@ -13,10 +13,10 @@ public:
     static constexpr std::size_t default_capacity=ScLighting::occluder_capacity, curve_vertices=16, radial_rays=128;
     explicit ScOcclusion(std::size_t capacity=default_capacity);
     void clear() noexcept { count_=required_=0; }
-    std::expected<void,const char*> collect(const ScWorld&,ScLightBounds,std::span<const ScOccluderOverride> modes={},float alpha=1);
+    std::expected<void,const char*> collect(const ScWorld&,ScLightBounds,std::span<const ScOccluderOverride> modes={},float alpha=1,bool ledges=false);
     float distance(float x,float y,float dx,float dy,float radius,ScEntityId ignore=0) const;
     // Borrowed until the next outline call. Ordered counterclockwise, closing point repeated.
-    std::span<const ScLightPoint> outline(float x,float y,float radius,ScEntityId ignore=0,bool shadows=true);
+    std::span<const ScLightPoint> outline(float x,float y,float radius,ScEntityId ignore=0,bool shadows=true,const std::array<float,4>& beam={});
     std::size_t size() const noexcept { return count_; }
     std::size_t required() const noexcept { return required_; }
     std::size_t capacity() const noexcept { return polygons_.size(); }
@@ -25,6 +25,7 @@ private:
     struct Polygon {
         std::array<Point,18> points{};
         ScEntityId entity{};
+        bool ledge{};
         ScLightBounds bounds{};
         std::size_t count{};
     };

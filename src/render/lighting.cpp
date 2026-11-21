@@ -15,9 +15,9 @@ std::expected<void,const char*> sc_collect_lights(const ScWorld& world,const ScL
     frame.count=frame.shadow_count=0;
     const auto view=sc_display_camera(world,alpha).visible;
     auto append=[&](ScPointLight point)->const char* {
-        for(float n:{point.x,point.y,point.radius,point.intensity,point.softness,point.height})
+        for(float n:{point.x,point.y,point.radius,point.intensity,point.softness,point.height,point.rim,point.surface_depth})
             if(!std::isfinite(n)) return "point light fields must be finite";
-        if(point.radius<=0||point.radius>1024||point.intensity<0||point.intensity>1||point.softness<0||point.softness>32||point.samples<1||point.samples>8||point.height<=0||point.height>4096)
+        if(point.radius<=0||point.radius>1024||point.intensity<0||point.intensity>1||point.softness<0||point.softness>32||point.samples<1||point.samples>8||point.height<=0||point.height>4096||point.rim<0||point.rim>2||point.surface_depth<0||point.surface_depth>6)
             return "point light geometry or quality outside supported range";
         const float reach=point.radius+(point.shadows&&point.samples>1?point.softness:0);
         if(point.intensity==0||(point.color&255)==0||point.x+reach<view.x||point.y+reach<view.y||

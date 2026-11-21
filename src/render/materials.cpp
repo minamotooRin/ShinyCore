@@ -111,6 +111,7 @@ void ScGpuMaterials::lights(const ScLighting& lighting,const ScWorld& world,floa
     if(!sc_collect_lights(world,lighting,visible,alpha)) return;
     for(size_t i=0;i<visible.count&&point_count_<8;i++) {
         const auto& p=visible.lights[i];
+        if(p.beam[1]>0) continue; // Projected sources use the shadowed, aperture-clipped normal target.
         positions_[point_count_]={p.x,p.y,p.height,p.radius};
         const float strength=p.intensity*static_cast<float>(p.color&255)/65025.f;
         colors_[point_count_++]={static_cast<float>((p.color>>24)&255)*strength,

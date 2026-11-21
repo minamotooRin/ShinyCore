@@ -367,6 +367,8 @@ struct SceneTargets {
                 emission.reset({rlLoadTexture(nullptr,size.width,size.height,format,1),size.width,size.height,1,format});
                 if(!emission) throw std::runtime_error("could not allocate emissive color attachment");
                 rlFramebufferAttach(scene.get().id,emission.get().id,RL_ATTACHMENT_COLOR_CHANNEL1,RL_ATTACHMENT_TEXTURE2D,0);
+                // Point-light highlights accumulate into the existing world emission texture after surface rasterization.
+                rlFramebufferAttach(light.get().id,emission.get().id,RL_ATTACHMENT_COLOR_CHANNEL1,RL_ATTACHMENT_TEXTURE2D,0);
                 rlEnableFramebuffer(scene.get().id); rlActiveDrawBuffers(2);
                 const bool ready=rlFramebufferComplete(scene.get().id); rlDisableFramebuffer();
                 if(!ready) throw std::runtime_error("emissive MRT framebuffer is incomplete");
@@ -513,7 +515,9 @@ static std::expected<void,const char*> collect_occlusion(ScOcclusion& occlusion,
     const auto view=sc_display_camera(world,alpha).visible;
     if(auto collected=sc_collect_lights(world,settings,frame,alpha);!collected) { occlusion.clear(); return collected; }
     if(!frame.shadow_count) { occlusion.clear(); return {}; }
-    return occlusion.collect(world,{view.x-1056,view.y-1056,view.w+2112,view.h+2112},settings.occluder_modes,alpha);
+    const auto lights=std::span(frame.lights).first(frame.count);
+    const bool ledges=std::ranges::any_of(lights,[](const auto& l){return l.shadows&&l.beam[1]>0;});
+    return occlusion.collect(world,{view.x-1056,view.y-1056,view.w+2112,view.h+2112},settings.occluder_modes,alpha,ledges);
 }
 #endif
 bool sc_render_prepare_assets(const ScWorld* world,char* error,size_t error_size,ScScript* script) {
@@ -1130,28 +1134,37 @@ static void draw_lights(const ScWorld *world,ScScript* script) {
     ClearBackground(Color{ambient,ambient,ambient,255});
     BeginBlendMode(BLEND_ADDITIVE);
 #ifdef SC_HAS_ADVANCED_RENDER
-    for(std::size_t i=0;i<frame.count;++i) {
-        const auto& light=frame.lights[i];
+    const auto active=std::span(frame.lights).first(frame.count);
+    const bool glints=backend.hdr&&settings.normal_maps&&std::ranges::any_of(active,[](const auto& l){return l.rim>0;});
+    if(glints) rlActiveDrawBuffers(2);
+    for(const auto& light:active) {
         const auto color=rgba(light.color);
         const int samples=light.shadows&&light.softness>0?light.samples:1;
         for(int sample=0;sample<samples;++sample) {
             const auto offset=sc_light_sample(light.softness,samples,sample);
-            const auto points=backend.occlusion->outline(light.x+offset.x,light.y+offset.y,light.radius,light.ignore,light.shadows);
+            const auto points=backend.occlusion->outline(light.x+offset.x,light.y+offset.y,light.radius,light.ignore,light.shadows,light.beam);
             const float strength=light.intensity*(static_cast<float>(color.a)/255)*offset.weight;
             const auto screen=sc_camera_to_screen(backend.view,{light.x+offset.x,light.y+offset.y});
-            const auto normal_texture=backend.normals.light(screen.x*(backend.camera.zoom/backend.view.zoom),screen.y*(backend.camera.zoom/backend.view.zoom),light.height*backend.camera.zoom);
+            const auto normal_texture=backend.normals.light(screen.x*(backend.camera.zoom/backend.view.zoom),screen.y*(backend.camera.zoom/backend.view.zoom),light,backend.camera.zoom);
             rlBegin(RL_TRIANGLES);
             // Changing primitive mode resets raylib's batch texture to white.
             rlSetTexture(normal_texture?normal_texture:rlGetTextureIdDefault());
+            const float sx=light.x+offset.x,sy=light.y+offset.y;
+            auto edge=[&](const ScLightPoint& p) {
+                const float d=p.distance;
+                const float reach=std::min(light.radius,d+light.surface_depth);
+                const float scale=d>0?reach/d:1.f;
+                light_vertex(sx+(p.x-sx)*scale,sy+(p.y-sy)*scale,color,std::max(0.f,1-reach/light.radius)*strength);
+            };
             for(std::size_t j=0;j+1<points.size();++j) {
-                light_vertex(light.x+offset.x,light.y+offset.y,color,strength);
-                light_vertex(points[j+1].x,points[j+1].y,color,std::max(0.f,1-points[j+1].distance/light.radius)*strength);
-                light_vertex(points[j].x,points[j].y,color,std::max(0.f,1-points[j].distance/light.radius)*strength);
+                light_vertex(sx,sy,color,strength);
+                edge(points[j+1]); edge(points[j]);
             }
             rlEnd();
             backend.normals.end_light();
         }
     }
+    if(glints) { rlDrawRenderBatchActive(); rlActiveDrawBuffers(1); }
     settings.lights=frame.count; settings.shadow_lights=frame.shadow_count;
     settings.presented=true; settings.error.clear();
 #else

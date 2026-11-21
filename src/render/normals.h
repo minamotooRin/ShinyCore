@@ -20,6 +20,6 @@ public:
     bool drawing() const noexcept { return drawing_; }
     void surface(const char* image=nullptr,Texture2D* (*texture)(const char*)=nullptr,bool flip_x=false,bool flip_y=false,bool diagonal=false,float angle=0);
     void end();
-    unsigned int light(float x,float y,float height); // Primary texture persists across native batch flushes.
+    unsigned int light(float x,float y,const ScPointLight&,float zoom); // Primary texture persists across native batch flushes.
     void end_light();
 };

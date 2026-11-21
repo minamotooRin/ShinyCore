@@ -42,6 +42,8 @@ constexpr NumberField point_numbers[]={
     {"y",&ScPointLight::y,-1e6,1e6,true,"World-space light center Y; positive down."},
     {"radius",&ScPointLight::radius,.001,1024,false,"Attenuation radius, pixels."},
     {"height",&ScPointLight::height,.001,4096,false,"Height above the 2D surface in pixels, used only for normal-map diffuse shading; does not change shadow geometry."},
+    {"rim",&ScPointLight::rim,0,2,false,"HDR edge reflectance on mapped, sloping pixels facing this source; default zero."},
+    {"surface_depth",&ScPointLight::surface_depth,0,6,false,"Receiver thickness in world pixels for the first shadow-casting surface."},
     {"intensity",&ScPointLight::intensity,0,1,false,"Linear intensity multiplied by color alpha; zero does not consume a visible-light slot."},
     {"softness",&ScPointLight::softness,0,32,false,"Source radius, pixels; omitted inherits lighting.configure at submission. Ignored for non-shadow lights."}
 };
@@ -69,6 +71,14 @@ int point(lua_State* L) {
             else {
                 light.ignore=static_cast<ScEntityId>(*n);
                 if(light.ignore&&!sc_entity(s.world,light.ignore)) throw std::invalid_argument("point light ignore requires a live entity handle");
+            }
+        } else if(name=="beam") {
+            const auto* beam=std::get_if<ScValue::Array>(&item.data);
+            if(!beam||beam->size()!=4||!s.lighting.normal_maps) throw std::invalid_argument("beam requires a normal map and {dx,dy,half_start,half_end}");
+            for(std::size_t i=0;i<4;++i) {
+                const auto* n=std::get_if<double>(&(*beam)[i].data);
+                if(!n||!std::isfinite(*n)||std::abs(*n)>1024||(i>0&&*n<=0)) throw std::invalid_argument("invalid beam direction or width");
+                light.beam[i]=static_cast<float>(*n);
             }
         } else if(name=="shadows") {
             const auto* flag=std::get_if<bool>(&item.data);
@@ -193,6 +203,7 @@ ScValue sc_script_lighting_contracts() {
         fields.emplace_back(std::move(item));
     }
     fields.emplace_back(field("samples","integer",false,"1..8; omitted inherits lighting.configure. One sample is centered; ignored when shadows=false."));
+    fields.emplace_back(field("beam","number[]",false,"Projected aperture {dx,dy,half_start,half_end} in world pixels. Positive dy and widths; requires normal maps."));
     auto shadows=field("shadows","boolean",false,"Enable geometry occlusion and area samples; false draws an unoccluded point light.");
     shadows.emplace("default",V{true}); fields.emplace_back(std::move(shadows));
     auto color=field("color","ScColor",false,"RGB light color with alpha intensity. This does not whiten the supplied RGB.");

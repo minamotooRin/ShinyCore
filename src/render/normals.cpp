@@ -2,6 +2,7 @@
 #include "shader.h"
 #include "color_target.h"
 #include <stdexcept>
+#include <cmath>
 
 namespace {
 constexpr const char* write_source=R"(#version 330
@@ -28,24 +29,51 @@ in vec4 fragColor;
 uniform sampler2D texture0;
 uniform vec2 resolution;
 uniform vec3 source;
+uniform float rimGain;
+uniform vec4 beam;
+uniform vec2 cameraAxis;
 out vec4 finalColor;
+out vec4 scEmissionOut;
 void main() {
     vec3 n=texture(texture0,gl_FragCoord.xy/resolution).rgb*2.0-1.0;
     float magnitude=length(n);
     float factor=1.0;
-    if(magnitude>0.02) {
-        vec2 pixel=vec2(gl_FragCoord.x,resolution.y-gl_FragCoord.y);
-        vec3 direction=normalize(vec3(source.xy-pixel,source.z));
-        factor=mix(1.0,max(0.0,dot(n/magnitude,direction)),min(magnitude,1.0));
+    vec3 glint=vec3(0.0);
+    vec2 pixel=vec2(gl_FragCoord.x,resolution.y-gl_FragCoord.y);
+    float mask=1.;
+    if(beam.y>0.) {
+        vec2 delta=pixel-source.xy;
+        vec2 world=vec2(dot(delta,cameraAxis),dot(delta,vec2(-cameraAxis.y,cameraAxis.x)));
+        float t=world.y/beam.y;
+        if(t<0.||t>1.) discard;
+        float u=abs(world.x-beam.x*t)/mix(beam.z,beam.w,t);
+        if(u>=1.) discard;
+        mask=1.-smoothstep(.22,1.,u);
     }
-    finalColor=vec4(fragColor.rgb*factor,1.0);
+    if(magnitude>0.02) {
+        vec3 direction=normalize(vec3(source.xy-pixel,source.z));
+        n/=magnitude;
+        float ndl=max(0.0,dot(n,direction));
+        factor=mix(1.0,ndl,min(magnitude,1.0));
+        if(rimGain>0.0) {
+            float slope=length(n.xy);
+            float facing=max(0.0,dot(n.xy,direction.xy)/max(.0001,slope*length(direction.xy)));
+            float edge=smoothstep(.22,.83,slope)*smoothstep(.06,.82,ndl);
+            float roughSpec=pow(max(0.,dot(n,normalize(direction+vec3(0,0,1)))),14.);
+            float energy=max(fragColor.r,max(fragColor.g,fragColor.b));
+            vec3 hue=pow(fragColor.rgb/max(energy,.0001),vec3(2.0));
+            glint=hue*(energy*rimGain*edge*facing*facing*(.42+.58*roughSpec)*min(magnitude,1.));
+        }
+    }
+    finalColor=vec4(fragColor.rgb*(factor*mask),1.0);
+    scEmissionOut=vec4(glint*mask,1.0);
 })";
 }
 struct ScGpuNormals::Data {
     ScColorTarget target;
     ScGpuShader write,light;
     ScNormalMaps maps;
-    int mapped{},basis{},normal{},resolution{},source{};
+    int mapped{},basis{},normal{},resolution{},source{},rim{},beam{},axis{};
 };
 ScGpuNormals::ScGpuNormals()=default;
 ScGpuNormals::~ScGpuNormals()=default;
@@ -63,7 +91,8 @@ ScResult<void> ScGpuNormals::prepare(ScLighting& settings,int width,int height) 
         candidate->write.compile(write_source); candidate->light.compile(light_source);
         candidate->mapped=candidate->write.uniform("mapped"); candidate->basis=candidate->write.uniform("basis");
         candidate->normal=candidate->write.uniform("normalMap"); candidate->resolution=candidate->light.uniform("resolution");
-        candidate->source=candidate->light.uniform("source");
+        candidate->source=candidate->light.uniform("source"); candidate->rim=candidate->light.uniform("rimGain");
+        candidate->beam=candidate->light.uniform("beam"); candidate->axis=candidate->light.uniform("cameraAxis");
         data_=std::move(candidate); settings.normal_target_bytes=std::uint64_t(width)*std::uint64_t(height)*4; return {};
     } catch(const std::exception& error) { return std::unexpected(error.what()); }
 }
@@ -90,13 +119,19 @@ void ScGpuNormals::surface(const char* image,Texture2D* (*texture)(const char*),
     if(mapped) SetShaderValueTexture(shader,data_->normal,normal);
 }
 void ScGpuNormals::end() { if(drawing_) { EndShaderMode(); EndTextureMode(); drawing_=false; } }
-unsigned int ScGpuNormals::light(float x,float y,float height) {
+unsigned int ScGpuNormals::light(float x,float y,const ScPointLight& light,float zoom) {
     if(!data_) return 0;
     const auto shader=data_->light.get(); BeginShaderMode(shader);
     const float size[]={static_cast<float>(data_->target.value.texture.width),static_cast<float>(data_->target.value.texture.height)};
-    const float source[]={x,y,height};
+    const float source[]={x,y,light.height*zoom};
+    auto beam=light.beam;
+    for(auto& n:beam) n*=zoom;
+    const float axis[]={std::cos(rotation_),std::sin(rotation_)};
+    SetShaderValue(shader,data_->beam,beam.data(),SHADER_UNIFORM_VEC4);
+    SetShaderValue(shader,data_->axis,axis,SHADER_UNIFORM_VEC2);
     SetShaderValue(shader,data_->resolution,size,SHADER_UNIFORM_VEC2);
     SetShaderValue(shader,data_->source,source,SHADER_UNIFORM_VEC3);
+    SetShaderValue(shader,data_->rim,&light.rim,SHADER_UNIFORM_FLOAT);
     return data_->target.value.texture.id;
 }
 void ScGpuNormals::end_light() { if(data_) EndShaderMode(); }

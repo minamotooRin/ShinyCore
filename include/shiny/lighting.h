@@ -16,6 +16,8 @@ struct ScPointLight {
     std::uint32_t color{0xffffffffu};
     std::uint64_t ignore{};
     bool shadows{true};
+    float rim{},surface_depth{};
+    std::array<float,4> beam{}; // World dx/dy and horizontal half-width at the aperture and terminal plane.
 };
 struct ScNormalBinding { std::string image,normal; float emission_gain{}; bool material_atlas{}; };
 struct ScNormalMaps {

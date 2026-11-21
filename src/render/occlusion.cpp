@@ -62,7 +62,7 @@ void ScOcclusion::append(Polygon p,ScLightBounds region) {
     ++required_;
     if(count_<polygons_.size()) polygons_[count_++]=p;
 }
-std::expected<void,const char*> ScOcclusion::collect(const ScWorld& world,ScLightBounds region,std::span<const ScOccluderOverride> modes,float alpha) {
+std::expected<void,const char*> ScOcclusion::collect(const ScWorld& world,ScLightBounds region,std::span<const ScOccluderOverride> modes,float alpha,bool ledges) {
     count_=required_=0;
     if(!valid(region)) return std::unexpected("invalid occluder collection region");
     const float tile=static_cast<float>(world.map.tile_size);
@@ -82,8 +82,10 @@ std::expected<void,const char*> ScOcclusion::collect(const ScWorld& world,ScLigh
         append(shape(static_cast<float>(x)*tile,static_cast<float>(y)*tile,static_cast<float>(end-x)*tile,tile,0,nullptr,0),region);
         x=end;
     }
-    for(const auto& terrain:world.terrain_shapes) if(!terrain.one_way)
-        append(shape(terrain.x,terrain.y,terrain.w,terrain.h,terrain.vertex_count?3:0,terrain.vertices.data(),terrain.vertex_count),region);
+    for(const auto& t:world.terrain_shapes) if(!t.one_way||ledges) {
+        auto p=shape(t.x,t.y,t.w,t.h,t.vertex_count?3:0,t.vertices.data(),t.vertex_count);
+        p.ledge=t.one_way; append(p,region);
+    }
     for(const auto& e:world.entities) {
         if(!e.alive) continue;
         const auto mode=sc_occluder_mode(modes,e.id);
@@ -130,7 +132,7 @@ float ScOcclusion::distance(float x,float y,float dx,float dy,float radius,ScEnt
     const ScLightBounds bounds{x-radius,y-radius,2*radius,2*radius};
     for(std::size_t i=0;i<count_;++i) {
         const auto& p=polygons_[i];
-        if((ignore&&p.entity==ignore)||!overlaps(bounds,p.bounds)) continue;
+        if(p.ledge||(ignore&&p.entity==ignore)||!overlaps(bounds,p.bounds)) continue;
         bool positive=false,negative=false;
         for(std::size_t j=0;j<p.count;++j) {
             const auto e=relative_edge(p.points[j],p.points[(j+1)%p.count],x,y);
@@ -141,25 +143,44 @@ float ScOcclusion::distance(float x,float y,float dx,float dy,float radius,ScEnt
     }
     return static_cast<float>(nearest);
 }
-std::span<const ScLightPoint> ScOcclusion::outline(float x,float y,float radius,ScEntityId ignore,bool shadows) {
+std::span<const ScLightPoint> ScOcclusion::outline(float x,float y,float radius,ScEntityId ignore,bool shadows,const std::array<float,4>& beam) {
     if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(radius)||radius<=0)
         throw std::invalid_argument("invalid light outline");
     std::size_t count=0;
     auto angle=[&](double a) { a=std::fmod(a+tau,tau); angles_[count++]=a; };
-    for(std::size_t i=0;i<radial_rays;++i) angle(double(i)*tau/double(radial_rays));
-    const ScLightBounds bounds{x-radius,y-radius,2*radius,2*radius};
+    const bool projected=beam[1]>0;
+    const float near_width=beam[2];
+    const float left_slope=projected?(beam[0]-beam[3]+near_width)/beam[1]:0;
+    const float right_slope=projected?(beam[0]+beam[3]-near_width)/beam[1]:0;
+    ScLightBounds bounds{x-radius,y-radius,2*radius,2*radius};
+    if(projected) {
+        const float left=std::min(-near_width,beam[0]-beam[3]),right=std::max(near_width,beam[0]+beam[3]);
+        bounds={x+left,y,right-left,beam[1]};
+        angle(0); angle(tau*.5);
+        angle(std::atan2(beam[1],beam[0]-beam[3])); angle(std::atan2(beam[1],beam[0]+beam[3]));
+        // A few interior rays keep the existing radial attenuation smooth across the footprint.
+        for(int i=1;i<16;++i) angle(std::atan2(beam[1],beam[0]+beam[3]*float(i-8)/8.f));
+    } else for(std::size_t i=0;i<radial_rays;++i) angle(double(i)*tau/double(radial_rays));
     light_edges_.clear();
     bool inside=false;
     for(std::size_t i=0;shadows&&i<count_;++i) {
         const auto& p=polygons_[i];
-        if((ignore&&p.entity==ignore)||!overlaps(bounds,p.bounds)) continue;
+        if((p.ledge&&(!projected||y>p.bounds.y))||(ignore&&p.entity==ignore)||!overlaps(bounds,p.bounds)) continue;
+        if(projected) {
+            const float y0=std::max(0.f,p.bounds.y-y),y1=std::min(beam[1],p.bounds.y+p.bounds.h-y);
+            const float lo=x-near_width+std::min(left_slope*y0,left_slope*y1);
+            const float hi=x+near_width+std::max(right_slope*y0,right_slope*y1);
+            if(p.bounds.x>hi||p.bounds.x+p.bounds.w<lo) continue;
+        }
         bool positive=false,negative=false;
         for(std::size_t j=0;j<p.count;++j) {
             const auto e=relative_edge(p.points[j],p.points[(j+1)%p.count],x,y);
             light_edges_.push_back(e);
             positive|=e.winding>1e-7; negative|=e.winding< -1e-7;
-            const double a=std::atan2(e.ay,e.ax);
-            angle(a-1e-5); angle(a); angle(a+1e-5);
+            if(!projected||e.ay>=0.) {
+                const double a=std::atan2(e.ay,e.ax);
+                angle(a-1e-5); angle(a); angle(a+1e-5);
+            }
         }
         inside|=!(positive&&negative);
     }
@@ -167,7 +188,16 @@ std::span<const ScLightPoint> ScOcclusion::outline(float x,float y,float radius,
     for(std::size_t i=0;i<count;++i) {
         const double dx=std::cos(angles_[i]),dy=std::sin(angles_[i]);
         double nearest=inside?0:radius;
-        if(!inside) for(const auto& edge:light_edges_) nearest=edge.hit(dx,dy,nearest);
+        if(projected&&nearest>0.) {
+            if(dy<0.) nearest=0.;
+            else {
+                if(dy>1e-10) nearest=std::min(nearest,beam[1]/dy);
+                const double right=dx-right_slope*dy,left=left_slope*dy-dx;
+                if(right>1e-10) nearest=std::min(nearest,near_width/right);
+                if(left>1e-10) nearest=std::min(nearest,near_width/left);
+            }
+        }
+        if(nearest>0.) for(const auto& edge:light_edges_) nearest=edge.hit(dx,dy,nearest);
         const auto d=static_cast<float>(nearest);
         outline_[i]={x+static_cast<float>(dx)*d,y+static_cast<float>(dy)*d,d};
     }
