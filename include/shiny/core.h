@@ -148,7 +148,7 @@ struct ScResource {
 class ScProjectiles;
 struct ScProjectilesDeleter { void operator()(ScProjectiles*) const noexcept; };
 struct ScWorld {
-    bool native_resolution{}, hdr{}, half_scene_read{},pixel_grid{},full_post{},image_foreground{};
+    bool native_resolution{}, hdr{}, half_scene_read{},pixel_grid{},expand_view{},full_post{},image_foreground{};
     std::unique_ptr<ScVectors> vectors;
     std::unique_ptr<ScPresentation> presentation;
     std::unique_ptr<ScIdentities> identities = std::make_unique<ScIdentities>(SC_MAX_IDENTITIES);
@@ -172,6 +172,7 @@ struct ScWorld {
     float gravity{600}, camera_x{}, camera_y{}, ambient{0.4f};
     ScEntityId camera_target{};
     ScCamera camera{};
+    ScCameraRect display_screen{}; // Host-only client bounds in authored screen coordinates; excluded from simulation and saves.
     int view_width{384}, view_height{216};
     char title[128]{"ShinyCore"}, message[192]{};
     std::vector<ScContact> contacts = std::vector<ScContact>(16384);

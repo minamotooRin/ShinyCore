@@ -509,6 +509,7 @@ Result<void> run(const Options& options) {
         settings.apply_native=sc_render_settings;
         auto configured=sc_render_settings(settings.current);
         if(!configured) return std::unexpected(Error{"settings",configured.error()});
+        sc_render_sync_view(runtime->world);
         sc_render_debug_keys(options.debug_keys);
 #ifdef SC_HAS_DEVTOOLS
         if(debugger) debugger->pump=[&](ScScript& stopped) {
@@ -639,6 +640,7 @@ Result<void> run(const Options& options) {
 #ifdef SC_HAS_GRAPHICS
         if (graphics.active) {
             if (sc_render_should_close()) break;
+            sc_render_sync_view(runtime->world);
             if (sc_render_reload_requested()) {
                 bool images_busy=false;
 #ifdef SC_HAS_STREAMING
@@ -847,6 +849,7 @@ Result<void> run(const Options& options) {
 #ifdef SC_HAS_DEVTOOLS
             if(debugger&&!debugger->running()) latest=true;
 #endif
+            sc_render_sync_view(runtime->world); // Settings or a room swap can resize the client during update.
             const float alpha=latest?1:static_cast<float>(std::clamp(accumulator/SC_DT,0.0,1.0));
             {
                 ScProfileScope timing(profiling?&sample.script_draw_ms:nullptr);

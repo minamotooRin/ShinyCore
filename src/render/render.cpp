@@ -102,14 +102,14 @@ struct Backend final {
     std::array<bool,512> pressed_keys{};
     std::bitset<512> sampled_keys{};
     std::size_t asset_count{};
-    int width{},height{},minimum_width{},minimum_height{};
+    int width{},height{},minimum_width{},minimum_height{},settings_width{},settings_height{};
     bool debug_keys{};
 #ifdef SC_HAS_DEVTOOLS
     ScDebugPanel inspector;
 #endif
     ScGamepadSelection gamepad;
     bool open{},stats{},hitboxes{},hidden{},lighting{true};
-    bool pixel_grid{},smooth{}, requested_hdr{}, hdr{}, after_post{}, overlay{};
+    bool pixel_grid{},expand_view{},show_on_present{},smooth{}, requested_hdr{}, hdr{}, after_post{}, overlay{};
     bool vsync{true};
     double frame_end{};
     float delta{SC_DT};
@@ -136,6 +136,7 @@ struct Backend final {
         for (auto& asset:assets) { asset.texture.reset(); asset.path[0]='\0'; }
         final.reset();light.reset();scene.reset();
         if (open) { sc_platform_close(); CloseWindow(); }
+        settings_width=settings_height=0;
         smooth=requested_hdr=hdr=after_post=false; vsync=true; frame_end=0; delta=SC_DT;
 #ifdef SC_HAS_DEVTOOLS
         inspector={};
@@ -253,18 +254,21 @@ static void update_minimum_screen_size() {
 }
 bool sc_render_open(const ScWorld *world,const char *root,bool audio,char *error,size_t error_size,bool hidden) {
     backend.close();
-    backend.width=world->view_width; backend.height=world->view_height; backend.pixel_grid=world->pixel_grid;
+    backend.width=world->view_width; backend.height=world->view_height; backend.pixel_grid=world->pixel_grid; backend.expand_view=world->expand_view;
     backend.lighting=true;
     backend.hidden=hidden;
+    backend.show_on_present=backend.expand_view&&!hidden;
     snprintf(backend.root,sizeof(backend.root),"%s",root);
     SetTraceLogCallback(raylib_log); SetTraceLogLevel(LOG_WARNING);
     SetConfigFlags(FLAG_WINDOW_RESIZABLE|FLAG_VSYNC_HINT|(backend.pixel_grid?FLAG_WINDOW_HIGHDPI:0)|
+        (backend.show_on_present?FLAG_WINDOW_HIDDEN:0)|
         (hidden?(FLAG_WINDOW_HIDDEN|FLAG_WINDOW_UNFOCUSED|FLAG_WINDOW_ALWAYS_RUN):0)|
         (hidden&&backend.pixel_grid?FLAG_WINDOW_UNDECORATED:0));
     const int initial_scale=backend.pixel_grid?1:3;
     InitWindow(backend.width*initial_scale,backend.height*initial_scale,world->title);
     if (!IsWindowReady()) { snprintf(error,error_size,"unable to create native graphics window"); return false; }
     backend.open=true; sc_platform_open(GetWindowHandle()); SetExitKey(KEY_NULL);
+    if(backend.expand_view&&!hidden) sc_platform_dark_frame(GetWindowHandle());
     if(backend.pixel_grid) SetMouseScale(1.f,1.f); // Read GLFW client coordinates independently of the initial window size.
     update_minimum_screen_size(); backend.frame_end=GetTime();
     backend.scene.reset(LoadRenderTexture(backend.width,backend.height));
@@ -280,22 +284,33 @@ bool sc_render_open(const ScWorld *world,const char *root,bool audio,char *error
     }
     return true;
 }
+static void present_window() {
+    SwapScreenBuffer();
+    if(backend.show_on_present) {
+        ClearWindowState(FLAG_WINDOW_HIDDEN);
+        backend.show_on_present=false;
+    }
+}
 void sc_render_loading() {
     BeginDrawing(); ClearBackground(Color{18,28,42,255});
     DrawText("Loading room...",24,24,20,RAYWHITE);
-    EndDrawing(); SwapScreenBuffer(); PollInputEvents();
+    EndDrawing(); present_window(); PollInputEvents();
 }
 ScResult<void> sc_render_settings(const ScSettings& settings) {
     if(!backend.open) return std::unexpected("window is not open");
     if(backend.hidden && settings.borderless) return std::unexpected("hidden capture requires windowed settings");
-    if(IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE)!=settings.borderless) ToggleBorderlessWindowed();
-    if(!settings.borderless) {
+    const bool mode_changed=IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE)!=settings.borderless;
+    if(mode_changed) ToggleBorderlessWindowed();
+    const bool size_changed=settings.width!=backend.settings_width||settings.height!=backend.settings_height;
+    if(!settings.borderless&&(!backend.expand_view||mode_changed||size_changed)) {
+        if(backend.expand_view&&IsWindowMaximized()&&size_changed) RestoreWindow();
         const auto minimum=minimum_screen_size();
         const int width=backend.pixel_grid?std::max(settings.width,int(minimum.x)):settings.width;
         const int height=backend.pixel_grid?std::max(settings.height,int(minimum.y)):settings.height;
         if(GetScreenWidth()!=width||GetScreenHeight()!=height) SetWindowSize(width,height);
         if(GetScreenWidth()!=width||GetScreenHeight()!=height)
             return std::unexpected("window manager rejected the requested resolution");
+        if(backend.expand_view&&!backend.hidden&&!backend.settings_width) sc_platform_center_window(GetWindowHandle());
 #ifdef _WIN32
         if(backend.pixel_grid&&backend.hidden&&(GetRenderWidth()!=width||GetRenderHeight()!=height))
             return std::unexpected("capture framebuffer does not match the requested physical resolution");
@@ -306,6 +321,7 @@ ScResult<void> sc_render_settings(const ScSettings& settings) {
     }
     if(IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE)!=settings.borderless)
         return std::unexpected("window manager rejected the requested mode");
+    backend.settings_width=settings.width; backend.settings_height=settings.height;
     backend.smooth=settings.smooth&&!backend.pixel_grid;
     SetTextureFilter(backend.final.get().texture,backend.smooth?TEXTURE_FILTER_BILINEAR:TEXTURE_FILTER_POINT);
     backend.vsync=settings.vsync;
@@ -332,9 +348,16 @@ static Viewport viewport(bool client_coordinates) {
     const float scale=!backend.smooth&&fit>=1?std::floor(fit):fit;
     return {{(sw-float(backend.width)*scale)*.5f,(sh-float(backend.height)*scale)*.5f},{scale,scale}};
 }
+void sc_render_sync_view(ScWorld& w) {
+    if(!w.expand_view) return;
+    const auto ui=viewport(false);
+    w.display_screen={-ui.origin.x/ui.scale.x,-ui.origin.y/ui.scale.y,
+                      float(std::max(1,GetRenderWidth()))/ui.scale.x,float(std::max(1,GetRenderHeight()))/ui.scale.y};
+}
 namespace {
 struct SceneSize { int width,height; };
 SceneSize scene_size(const ScWorld& w) {
+    if(w.expand_view) return {std::max(1,GetRenderWidth()),std::max(1,GetRenderHeight())};
     if(w.pixel_grid) { const int k=grid_scale(); return {w.view_width*k,w.view_height*k}; }
     if(!w.native_resolution) return {w.view_width,w.view_height};
     const float scale=viewport(true).scale.x*float(GetRenderWidth())/float(std::max(GetScreenWidth(),1));
@@ -438,7 +461,11 @@ ScDeviceInput sc_render_sample_input() {
     input.mouse_x=(position.x-client.origin.x)/client.scale.x; input.mouse_y=(position.y-client.origin.y)/client.scale.y;
     input.mouse_dx=delta.x/client.scale.x; input.mouse_dy=delta.y/client.scale.y;
     input.wheel_x=wheel.x; input.wheel_y=wheel.y;
-    input.mouse_inside=input.mouse_x>=0&&input.mouse_y>=0&&input.mouse_x<static_cast<float>(backend.width)&&input.mouse_y<static_cast<float>(backend.height);
+    if(backend.expand_view) {
+        const auto fb=viewport(false);
+        input.mouse_inside=position.x>=0&&position.y>=0&&position.x<float(GetRenderWidth())*client.scale.x/fb.scale.x&&
+                           position.y<float(GetRenderHeight())*client.scale.y/fb.scale.y;
+    } else input.mouse_inside=input.mouse_x>=0&&input.mouse_y>=0&&input.mouse_x<float(backend.width)&&input.mouse_y<float(backend.height);
     for(int i=0;i<5;++i) { if(IsMouseButtonDown(i)) input.mouse_buttons|=1u<<i; if(IsMouseButtonPressed(i)) input.mouse_pressed|=1u<<i; if(IsMouseButtonReleased(i)) input.mouse_released|=1u<<i; }
     sc_platform_input(input);
     if((IsKeyDown(KEY_LEFT_CONTROL)||IsKeyDown(KEY_RIGHT_CONTROL))&&IsKeyPressed(KEY_V)) {
@@ -878,7 +905,8 @@ static void scissor(int x,int y,int width,int height,bool screen) {
 }
 static void draw_commands(const ScWorld *world,bool screen,float scale=1,Vector2 origin={}) {
     std::array<Rectangle,32> clips{}; size_t depth=0;
-    const Rectangle viewport{0,0,static_cast<float>(backend.width),static_cast<float>(backend.height)};
+    const auto bounds=sc_camera_screen(*world);
+    const Rectangle viewport{bounds.x,bounds.y,bounds.w,bounds.h};
     auto clip=[&](Rectangle area) {
         const float left=std::floor(origin.x+area.x*scale),top=std::floor(origin.y+area.y*scale);
         const float right=std::ceil(origin.x+(area.x+area.width)*scale),bottom=std::ceil(origin.y+(area.y+area.height)*scale);
@@ -900,7 +928,11 @@ static void draw_commands(const ScWorld *world,bool screen,float scale=1,Vector2
             (d->kind==SC_DRAW_RECT||d->kind==SC_DRAW_CIRCLE||d->kind==SC_DRAW_TEXT);
         if(simple_hdr) backend.materials.default_surface();
 #endif
-        if (d->kind==SC_DRAW_RECT) DrawRectangleRec(Rectangle{x,y,d->w,d->h},rgba(d->color));
+        if (d->kind==SC_DRAW_RECT) {
+            // An odd-sized client can have a fractional UI margin. Preserve its exact physical coverage.
+            if(screen&&world->expand_view) { x=d->x; y=d->y; }
+            DrawRectangleRec(Rectangle{x,y,d->w,d->h},rgba(d->color));
+        }
         else if (d->kind==SC_DRAW_CIRCLE) DrawCircleV(Vector2{x,y},d->w,rgba(d->color));
         else if (d->kind==SC_DRAW_TEXT) text_draw(world,*d,x,y);
         else if(d->kind==SC_DRAW_IMAGE) {
@@ -1041,7 +1073,8 @@ static void draw_entities(const ScWorld *world) {
             const auto& draw=world->draws[item.index];
             if(draw.screen) {
                 EndMode2D();
-                BeginMode2D(Camera2D{{},{},0,backend.camera.zoom/backend.view.zoom});
+                const auto margin=backend.expand_view?viewport(false).origin:Vector2{};
+                BeginMode2D(Camera2D{margin,{},0,backend.camera.zoom/backend.view.zoom});
             }
             draw_image(&draw,draw.screen?std::floor(draw.x):position(draw.x),draw.screen?std::floor(draw.y):position(draw.y));
             if(draw.screen) { EndMode2D(); BeginMode2D(backend.camera); }
@@ -1145,7 +1178,9 @@ static void draw_lights(const ScWorld *world,ScScript* script) {
             const auto points=backend.occlusion->outline(light.x+offset.x,light.y+offset.y,light.radius,light.ignore,light.shadows,light.beam);
             const float strength=light.intensity*(static_cast<float>(color.a)/255)*offset.weight;
             const auto screen=sc_camera_to_screen(backend.view,{light.x+offset.x,light.y+offset.y});
-            const auto normal_texture=backend.normals.light(screen.x*(backend.camera.zoom/backend.view.zoom),screen.y*(backend.camera.zoom/backend.view.zoom),light,backend.camera.zoom);
+            const float density=backend.camera.zoom/backend.view.zoom;
+            const auto margin=backend.expand_view?viewport(false).origin:Vector2{};
+            const auto normal_texture=backend.normals.light(screen.x*density+margin.x,screen.y*density+margin.y,light,backend.camera.zoom);
             rlBegin(RL_TRIANGLES);
             // Changing primitive mode resets raylib's batch texture to white.
             rlSetTexture(normal_texture?normal_texture:rlGetTextureIdDefault());
@@ -1328,8 +1363,9 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     if (key_pressed(KEY_F3)) backend.lighting=!backend.lighting;
     backend.view=sc_display_camera(*world,alpha); backend.pixel_snap=world->camera.pixel_snap;
     const auto& view=backend.view;
-    const float density=float(target_size.width)/float(world->view_width);
-    backend.camera={{view.offset.x*density,view.offset.y*density},{view.center.x,view.center.y},view.rotation*180/PI_F,view.zoom*density};
+    const float density=world->expand_view?float(grid_scale()):float(target_size.width)/float(world->view_width);
+    const auto margin=world->expand_view?viewport(false).origin:Vector2{};
+    backend.camera={{view.offset.x*density+margin.x,view.offset.y*density+margin.y},{view.center.x,view.center.y},view.rotation*180/PI_F,view.zoom*density};
     BeginTextureMode(backend.scene.get());
 #ifdef SC_HAS_ADVANCED_RENDER
     if(backend.hdr) sc_clear_linear(rgba(world->map.background)); else
@@ -1464,10 +1500,13 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     const auto output=viewport(false);
     const auto origin=output.origin;
     const float scale=output.scale.x,width=float(backend.width)*scale,height=float(backend.height)*output.scale.y;
+    const Rectangle world_output=world->expand_view?Rectangle{0,0,float(target_size.width),float(target_size.height)}:
+                                                  Rectangle{origin.x,origin.y,width,height};
     BeginDrawing(); ClearBackground(Color{4,8,12,255});
     if(backend.pixel_grid) {
         // Make screen quads, cameras and scissor use the same physical units on HiDPI monitors.
         rlMatrixMode(RL_PROJECTION); rlPushMatrix(); rlLoadIdentity();
+        rlViewport(0,0,GetRenderWidth(),GetRenderHeight());
         rlOrtho(0,GetRenderWidth(),GetRenderHeight(),0,0,1);
         rlMatrixMode(RL_MODELVIEW); rlLoadIdentity();
     }
@@ -1475,7 +1514,7 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
 #ifdef SC_HAS_ADVANCED_RENDER
     if(backend.hdr) BeginShaderMode(backend.hdr_shaders->display.get());
 #endif
-    DrawTexturePro(presentation,source,Rectangle{origin.x,origin.y,width,height},Vector2{0,0},0,WHITE);
+    DrawTexturePro(presentation,source,world_output,Vector2{0,0},0,WHITE);
     EndBlendMode();
 #ifdef SC_HAS_ADVANCED_RENDER
     if(backend.hdr) EndShaderMode();
@@ -1484,7 +1523,8 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
 
     const Camera2D overlay_camera{origin,{0,0},0,scale};
     auto clip_overlay=[&]() {
-        scissor(int(std::floor(origin.x)),int(std::floor(origin.y)),int(std::ceil(width)),int(std::ceil(height)),true);
+        scissor(int(std::floor(world_output.x)),int(std::floor(world_output.y)),
+                int(std::ceil(world_output.width)),int(std::ceil(world_output.height)),true);
     };
     clip_overlay();
     if(world->image_foreground||(world->vectors&&world->vectors->has_foreground)) {
@@ -1579,7 +1619,7 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     }
     {
         ScProfileScope timing(profile?&profile->present_ms:nullptr);
-        SwapScreenBuffer();
+        present_window();
         const double remaining=1.0/60.0-(GetTime()-backend.frame_end);
         if(backend.vsync && remaining>0) WaitTime(remaining);
     }

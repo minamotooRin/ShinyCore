@@ -394,6 +394,7 @@
 ---@field anchor_y number # Read-only effective camera state; center, anchor and view_* values interpolate in draw.
 ---@field view_zoom number # Read-only effective camera state; center, anchor and view_* values interpolate in draw.
 ---@field view_rotation number # Read-only effective camera state; center, anchor and view_* values interpolate in draw.
+---@field screen ScCameraRect # Client bounds in centred authored UI coordinates, including expanded margins.
 ---@field visible ScCameraRect # Conservative world AABB of rotated viewport, including shake.
 
 ---@class ScCameraRect
@@ -927,7 +928,7 @@ function sc.net.join(ipv4, port) end
 ---@field data_version? integer # Positive save data version; old versions are not accepted. Default 1.
 ---@field limits? ScProjectLimits # Room capacities, allocated at project load.
 ---@field modules? string[] # Up to 32 required build capabilities reported by --api.
----@field render? {resolution:'pixel'|'native'} # World render target resolution. Defaults to pixel.
+---@field render? {resolution?:'pixel'|'native',hdr?:boolean,pixel_grid?:boolean,expand_view?:boolean,postprocess_scale?:number,scene_read_scale?:number} # World render target resolution. Defaults to pixel.
 ---@field display? ScSettingsPatch # Application defaults; valid persisted preferences take precedence.
 ---@field stream_indexes? table<string,string> # At most 256 room .lua path to built map .json index mappings; requires streaming.
 -- Optional project.lua returns ScProject; unknown fields error. It contains data, not callbacks.

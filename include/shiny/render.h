@@ -22,6 +22,7 @@ bool sc_render_should_close(void);
 float sc_render_delta(void);
 ScDeviceInput sc_render_sample_input();
 void sc_render_input_consumed();
+void sc_render_sync_view(ScWorld&);
 void sc_render_debug_keys(bool enabled);
 #ifdef SC_HAS_DEVTOOLS
 ScValue sc_render_inspector(const ScValue& request);

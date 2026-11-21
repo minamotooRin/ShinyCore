@@ -76,13 +76,47 @@ ScPose sc_display_pose(const ScWorld& w,const ScEntity& e,float alpha) noexcept 
     }
     return pose;
 }
-ScCameraView sc_display_camera(const ScWorld& w,float alpha) noexcept {
+namespace {
+ScCameraView base_view(const ScWorld& w,float alpha) noexcept {
     if(alpha>=1||!sc_presentation_ready(w)||!w.presentation->camera_valid) return sc_camera_view(w);
     return sc_camera_mix(w.presentation->camera,sc_camera_view(w,false),alpha,w.camera.pixel_snap);
 }
+// Keep the authored camera and replay hash independent of window size. Only its presentation
+// and culling bounds expand. The safe-zone centre still projects to the same UI coordinate.
+ScCameraPoint expand_view(const ScWorld& w,ScCameraView& v) noexcept {
+    const auto r=sc_camera_screen(w);
+    if(r.w==float(w.view_width)&&r.h==float(w.view_height)) return {};
+    const auto middle=sc_camera_to_world(v,{r.x+r.w*.5f,r.y+r.h*.5f});
+    const float c=std::abs(std::cos(v.rotation)),s=std::abs(std::sin(v.rotation));
+    const float hx=(c*r.w+s*r.h)*.5f/v.zoom,hy=(s*r.w+c*r.h)*.5f/v.zoom;
+    v.visible={middle.x-hx,middle.y-hy,2*hx,2*hy};
+    auto bounds=w.camera.rectangle;
+    if(w.camera.bounds==ScCameraBounds::map) {
+        if(!w.map.bounded) return {};
+        bounds={0,0,float(w.map.width*w.map.tile_size),float(w.map.height*w.map.tile_size)};
+    } else if(w.camera.bounds==ScCameraBounds::none) return {};
+    const float x=std::clamp(v.visible.x,bounds.x,bounds.x+std::max(0.f,bounds.w-v.visible.w));
+    const float y=std::clamp(v.visible.y,bounds.y,bounds.y+std::max(0.f,bounds.h-v.visible.h));
+    ScCameraPoint shift{x-v.visible.x,y-v.visible.y};
+    v.center.x+=shift.x; v.center.y+=shift.y; v.visible.x=x; v.visible.y=y;
+    return shift;
+}
+}
+ScCameraView sc_display_camera(const ScWorld& w,float alpha) noexcept {
+    auto v=base_view(w,alpha);
+    if(w.expand_view) expand_view(w,v);
+    return v;
+}
 ScCameraPoint sc_display_camera_anchor(const ScWorld& w,float alpha) noexcept {
-    if(alpha>=1||!sc_presentation_ready(w)||!w.presentation->camera_valid) return {w.camera_x,w.camera_y};
-    return {std::lerp(w.presentation->camera_x,w.camera_x,alpha),std::lerp(w.presentation->camera_y,w.camera_y,alpha)};
+    ScCameraPoint anchor{w.camera_x,w.camera_y};
+    if(alpha<1&&sc_presentation_ready(w)&&w.presentation->camera_valid)
+        anchor={std::lerp(w.presentation->camera_x,w.camera_x,alpha),std::lerp(w.presentation->camera_y,w.camera_y,alpha)};
+    if(w.expand_view) {
+        auto v=base_view(w,alpha);
+        v.center={anchor.x+v.offset.x,anchor.y+v.offset.y};
+        const auto shift=expand_view(w,v); anchor.x+=shift.x; anchor.y+=shift.y;
+    }
+    return anchor;
 }
 ScCameraPoint sc_display_point(const ScWorld& w,const ScDisplayPoint& old,float x,float y,float alpha) noexcept {
     if(alpha>=1||!old.valid||!sc_presentation_ready(w)) return {x,y};

@@ -98,6 +98,7 @@ int read(lua_State* L) {
     {
         const auto& w=*s.world; const auto& c=w.camera; const auto v=sc_display_camera(w,s.phase==2?s.draw_alpha:1); using V=ScValue;
         const auto anchor=sc_display_camera_anchor(w,s.phase==2?s.draw_alpha:1);
+        const auto screen=sc_camera_screen(w);
         V bounds=c.bounds==ScCameraBounds::none?V{false}:V{std::string("map")};
         if(c.bounds==ScCameraBounds::custom) bounds=V{V::Object{{"x",V{double(c.rectangle.x)}},{"y",V{double(c.rectangle.y)}},{"w",V{double(c.rectangle.w)}},{"h",V{double(c.rectangle.h)}}}};
         s.scratch=V{V::Object{{"x",V{double(w.camera_x)}},{"y",V{double(w.camera_y)}},{"zoom",V{double(c.zoom)}},{"rotation",V{double(c.rotation)}},
@@ -105,6 +106,7 @@ int read(lua_State* L) {
             {"center_x",V{double(v.center.x)}},{"center_y",V{double(v.center.y)}},
             {"anchor_x",V{double(anchor.x)}},{"anchor_y",V{double(anchor.y)}},
             {"view_zoom",V{double(v.zoom)}},{"view_rotation",V{double(v.rotation)}},
+            {"screen",V{V::Object{{"x",V{double(screen.x)}},{"y",V{double(screen.y)}},{"w",V{double(screen.w)}},{"h",V{double(screen.h)}}}}},
             {"visible",V{V::Object{{"x",V{double(v.visible.x)}},{"y",V{double(v.visible.y)}},{"w",V{double(v.visible.w)}},{"h",V{double(v.visible.h)}}}}}}};
     }
     sc_lua_push(L,s.scratch); return 1;
@@ -139,6 +141,7 @@ ScValue sc_script_camera_contracts() {
     V::Array state=patch;
     for(auto& item:state) std::get<V::Object>(item.data)["required"]=V{true};
     for(const char* name:{"target","center_x","center_y","anchor_x","anchor_y","view_zoom","view_rotation"}) state.emplace_back(field(name,"number","Read-only effective camera state; center, anchor and view_* values interpolate in draw.",true));
+    state.emplace_back(field("screen","ScCameraRect","Client bounds in centred authored UI coordinates, including expanded margins.",true));
     state.emplace_back(field("visible","ScCameraRect","Conservative world AABB of rotated viewport, including shake.",true));
     V::Array point{V{field("x","number","X coordinate.",true)},V{field("y","number","Y coordinate, positive down.",true)}};
     auto rect=point; for(const char* name:{"w","h"}) rect.emplace_back(field(name,"number","Positive extent; custom bounds .001..2e6, endpoints within -1e6..1e6.",true));

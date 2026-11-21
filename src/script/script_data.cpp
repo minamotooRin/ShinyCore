@@ -177,9 +177,13 @@ void sc_script_project_load(lua_State* L) {
             const auto* fields=std::get_if<ScValue::Object>(&render->data);
             if(!fields) throw std::runtime_error("project.render expects a table");
             for(const auto& [name,value]:*fields)
-                if(name!="resolution"&&name!="hdr"&&name!="scene_read_scale"&&name!="pixel_grid"&&name!="postprocess_scale") throw std::runtime_error("unknown project.render field: "+name);
+                if(name!="resolution"&&name!="hdr"&&name!="scene_read_scale"&&name!="expand_view"&&name!="pixel_grid"&&name!="postprocess_scale") throw std::runtime_error("unknown project.render field: "+name);
             if(resolution&&resolution->text()!="native"&&resolution->text()!="pixel")
                 throw std::runtime_error("project.render expects resolution='pixel' or 'native'");
+            if(const auto* expand=render->get("expand_view")) {
+                if(!std::holds_alternative<bool>(expand->data)) throw std::runtime_error("project.render.expand_view expects boolean");
+                s->world->expand_view=expand->boolean();
+            }
             if(const auto* grid=render->get("pixel_grid")) {
                 if(!std::holds_alternative<bool>(grid->data)) throw std::runtime_error("project.render.pixel_grid expects boolean");
                 s->world->pixel_grid=grid->boolean();
@@ -198,6 +202,7 @@ void sc_script_project_load(lua_State* L) {
                 if(!std::holds_alternative<bool>(hdr->data)) throw std::runtime_error("project.render.hdr expects a boolean");
                 s->world->hdr=hdr->boolean();
             }
+            if(s->world->expand_view&&!s->world->pixel_grid) throw std::runtime_error("expand_view requires pixel_grid");
             s->world->native_resolution=s->world->pixel_grid||(resolution&&resolution->text()=="native");
             s->world->camera.pixel_snap=!s->world->native_resolution;
         }
@@ -326,7 +331,7 @@ ScValue sc_script_data_contracts() {
             field("data_version","integer",false,"Positive save data version; old versions are not accepted.",V{1.0}),
             field("limits","ScProjectLimits",false,"Room capacities, allocated at project load."),
             field("modules","string[]",false,"Up to 32 required build capabilities reported by --api."),
-            field("render","{resolution?:'pixel'|'native',hdr?:boolean,pixel_grid?:boolean,postprocess_scale?:number,scene_read_scale?:number}",false,"World render target resolution. Defaults to pixel."),
+            field("render","{resolution?:'pixel'|'native',hdr?:boolean,pixel_grid?:boolean,expand_view?:boolean,postprocess_scale?:number,scene_read_scale?:number}",false,"World render target resolution. Defaults to pixel."),
             field("display","ScSettingsPatch",false,"Application defaults; valid persisted preferences take precedence."),
             field("stream_indexes","table<string,string>",false,"At most 256 room .lua path to built map .json index mappings; requires streaming.")},
             "Optional project.lua returns a plain data table, not callbacks; unknown fields rejected. Relative paths cannot escape the project.")}

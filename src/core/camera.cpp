@@ -24,6 +24,10 @@ ScCameraPoint sc_camera_to_world(const ScCameraView& v,ScCameraPoint p) noexcept
     const float x=(p.x-v.offset.x)/v.zoom,y=(p.y-v.offset.y)/v.zoom,c=std::cos(v.rotation),s=std::sin(v.rotation);
     return {v.center.x+c*x+s*y,v.center.y-s*x+c*y};
 }
+ScCameraRect sc_camera_screen(const ScWorld& w) noexcept {
+    if(w.expand_view&&w.display_screen.w>0) return w.display_screen;
+    return {0,0,float(w.view_width),float(w.view_height)};
+}
 ScCameraView sc_camera_view(const ScWorld& w,bool snap) noexcept {
     ScCameraView v;
     v.offset={static_cast<float>(w.view_width)*.5f,static_cast<float>(w.view_height)*.5f};

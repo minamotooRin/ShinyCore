@@ -19,6 +19,7 @@ struct ScCameraView {
     float zoom{1},rotation{};
     ScCameraRect visible{}; // Conservative world AABB, including shake.
 };
+ScCameraRect sc_camera_screen(const ScWorld&) noexcept;
 ScCameraView sc_camera_view(const ScWorld&,bool snap=true) noexcept;
 ScCameraView sc_camera_mix(const ScCameraView&,const ScCameraView&,float alpha,bool snap) noexcept;
 ScCameraPoint sc_camera_to_screen(const ScCameraView&,ScCameraPoint) noexcept;
