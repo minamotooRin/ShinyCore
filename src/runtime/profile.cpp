@@ -44,7 +44,8 @@ void ScProfileWriter::frame(ScFrameProfile& frame,const ScScript& script,std::ui
         <<",\"room_audio_probes\":"<<(world.resource_files?world.resource_files->audio_reads:0)
         <<",\"vector_batches\":"<<frame.render.vector_batches<<",\"path_rebuilds\":"<<frame.render.path_rebuilds
         <<",\"cached_vector_vertices\":"<<frame.render.cached_vector_vertices<<",\"streamed_vector_vertices\":"<<frame.render.streamed_vector_vertices
-        <<",\"scene_copies\":"<<frame.render.scene_copies
+        <<",\"scene_width\":"<<frame.render.scene_width<<",\"scene_height\":"<<frame.render.scene_height
+        <<",\"post_color_bytes\":"<<frame.render.post_color_bytes<<",\"scene_copies\":"<<frame.render.scene_copies
         <<",\"draw_commands\":"<<world.draw_count<<",\"draw_capacity\":"<<world.draws.size()
         <<",\"lua_bytes\":"<<script.memory_used<<",\"resident_bytes\":";
     optional(memory.resident); output_<<",\"peak_resident_bytes\":"; optional(memory.peak_resident);

@@ -16,6 +16,8 @@ struct ScRenderProfile {
     std::array<ScGpuSample,8> gpu{};
     std::size_t gpu_count{};
     unsigned vector_batches{},path_rebuilds{},scene_copies{};
+    int scene_width{},scene_height{};
+    std::uint64_t post_color_bytes{};
     std::size_t cached_vector_vertices{},streamed_vector_vertices{};
     bool gpu_issued{};
 };

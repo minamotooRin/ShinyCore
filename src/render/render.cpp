@@ -259,8 +259,10 @@ bool sc_render_open(const ScWorld *world,const char *root,bool audio,char *error
     snprintf(backend.root,sizeof(backend.root),"%s",root);
     SetTraceLogCallback(raylib_log); SetTraceLogLevel(LOG_WARNING);
     SetConfigFlags(FLAG_WINDOW_RESIZABLE|FLAG_VSYNC_HINT|(backend.pixel_grid?FLAG_WINDOW_HIGHDPI:0)|
-        (hidden?(FLAG_WINDOW_HIDDEN|FLAG_WINDOW_UNFOCUSED|FLAG_WINDOW_ALWAYS_RUN):0));
-    InitWindow(backend.width*3,backend.height*3,world->title);
+        (hidden?(FLAG_WINDOW_HIDDEN|FLAG_WINDOW_UNFOCUSED|FLAG_WINDOW_ALWAYS_RUN):0)|
+        (hidden&&backend.pixel_grid?FLAG_WINDOW_UNDECORATED:0));
+    const int initial_scale=backend.pixel_grid?1:3;
+    InitWindow(backend.width*initial_scale,backend.height*initial_scale,world->title);
     if (!IsWindowReady()) { snprintf(error,error_size,"unable to create native graphics window"); return false; }
     backend.open=true; sc_platform_open(GetWindowHandle()); SetExitKey(KEY_NULL);
     if(backend.pixel_grid) SetMouseScale(1.f,1.f); // Read GLFW client coordinates independently of the initial window size.
@@ -294,6 +296,10 @@ ScResult<void> sc_render_settings(const ScSettings& settings) {
         if(GetScreenWidth()!=width||GetScreenHeight()!=height) SetWindowSize(width,height);
         if(GetScreenWidth()!=width||GetScreenHeight()!=height)
             return std::unexpected("window manager rejected the requested resolution");
+#ifdef _WIN32
+        if(backend.pixel_grid&&backend.hidden&&(GetRenderWidth()!=width||GetRenderHeight()!=height))
+            return std::unexpected("capture framebuffer does not match the requested physical resolution");
+#endif
     }
     if(IsWindowState(FLAG_VSYNC_HINT)!=settings.vsync) {
         if(settings.vsync) SetWindowState(FLAG_VSYNC_HINT); else ClearWindowState(FLAG_VSYNC_HINT);
@@ -1541,10 +1547,20 @@ void sc_render_frame(ScWorld *world,float alpha,ScRenderNotice notice,bool pause
     if(profile) {
         backend.gpu_timer.end();
         profile->submit_ms=sc_profile_ms(start);
+        profile->scene_width=backend.scene.get().texture.width;
+        profile->scene_height=backend.scene.get().texture.height;
+#ifdef SC_HAS_ADVANCED_RENDER
+        if(script&&script->materials) profile->post_color_bytes=script->materials->post.allocated_bytes;
+#endif
     }
     if(capture) {
         ScProfileScope timing(profile?&profile->capture_ms:nullptr);
-        ImageOwner image{LoadImageFromScreen()};
+        auto read_screen=[]() {
+            if(!backend.pixel_grid) return LoadImageFromScreen();
+            const int w=GetRenderWidth(),h=GetRenderHeight();
+            return Image{rlReadScreenPixels(w,h),w,h,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+        };
+        ImageOwner image{read_screen()};
         if(!image || !ExportImage(image.get(),capture))
             snprintf(backend.error,sizeof backend.error,"cannot write capture PNG");
     }
