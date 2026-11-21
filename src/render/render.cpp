@@ -237,8 +237,13 @@ void sc_render_reload_assets(void) {
 const char *sc_render_error(void) { return backend.error; }
 static Vector2 minimum_screen_size() {
     if(!backend.pixel_grid) return {320,180};
+#ifdef _WIN32
+    // GLFW's per-monitor-aware Win32 window client area is measured in physical pixels.
+    return {float(backend.width),float(backend.height)};
+#else
     return {std::ceil(float(backend.width)*float(GetScreenWidth())/float(std::max(1,GetRenderWidth()))),
             std::ceil(float(backend.height)*float(GetScreenHeight())/float(std::max(1,GetRenderHeight())))};
+#endif
 }
 static void update_minimum_screen_size() {
     const auto minimum=minimum_screen_size();
@@ -258,6 +263,7 @@ bool sc_render_open(const ScWorld *world,const char *root,bool audio,char *error
     InitWindow(backend.width*3,backend.height*3,world->title);
     if (!IsWindowReady()) { snprintf(error,error_size,"unable to create native graphics window"); return false; }
     backend.open=true; sc_platform_open(GetWindowHandle()); SetExitKey(KEY_NULL);
+    if(backend.pixel_grid) SetMouseScale(1.f,1.f); // Read GLFW client coordinates independently of the initial window size.
     update_minimum_screen_size(); backend.frame_end=GetTime();
     backend.scene.reset(LoadRenderTexture(backend.width,backend.height));
     backend.light.reset(LoadRenderTexture(backend.width,backend.height));
@@ -309,7 +315,11 @@ static Viewport viewport(bool client_coordinates) {
     const float sw=float(GetScreenWidth()),sh=float(GetScreenHeight());
     if(backend.pixel_grid) {
         const int rw=std::max(GetRenderWidth(),1),rh=std::max(GetRenderHeight(),1),k=grid_scale();
+#ifdef _WIN32
+        (void)client_coordinates; constexpr float sx=1,sy=1;
+#else
         const float sx=client_coordinates?sw/float(rw):1.f,sy=client_coordinates?sh/float(rh):1.f;
+#endif
         return {{float((rw-backend.width*k)/2)*sx,float((rh-backend.height*k)/2)*sy},{float(k)*sx,float(k)*sy}};
     }
     const float fit=std::min(std::max(sw,1.f)/float(backend.width),std::max(sh,1.f)/float(backend.height));
@@ -463,6 +473,7 @@ ScDeviceInput sc_render_sample_input() {
     return input;
 }
 static float font_display_scale() {
+    if(backend.pixel_grid) return float(grid_scale());
     const float dpi=static_cast<float>(GetRenderWidth())/static_cast<float>(std::max(1,GetScreenWidth()));
     return viewport(true).scale.x*dpi;
 }
