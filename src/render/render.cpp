@@ -718,7 +718,11 @@ class AtlasBatch {
         const auto c=lights.sun_color;
         const float tint[]={float((c>>16)&255)/255.f,float((c>>8)&255)/255.f,float(c&255)/255.f};
         SetShaderValue(shader,surface.sun_color,tint,SHADER_UNIFORM_VEC3);
-        if(binding_) SetShaderValueTexture(shader,surface.material,*texture(binding_->normal.c_str()));
+        if(binding_) {
+            auto* map=texture(binding_->normal.c_str());
+            if(!map) throw std::runtime_error("missing prepared material atlas: "+binding_->normal);
+            SetShaderValueTexture(shader,surface.material,*map);
+        }
     }
 #endif
 public:
