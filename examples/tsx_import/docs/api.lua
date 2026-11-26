@@ -33,6 +33,11 @@
 ---@field scale? number # Uniform local scale, default one.
 ---@field angle? number # Rotation in radians.
 ---@field layer? integer # World layer; omitted draws after layered geometry.
+---@field variant? integer # Per-instance shader choice 0..7 (scSurfaceVariant).
+---@field unlit? boolean # Keep the authored surface independent of room and point lighting in HDR worlds.
+---@field feather? number # Native-resolution contour fringe width in output pixels, 1..6.
+---@field emission? number # Linear added radiance scale 0..16 in HDR worlds.
+---@field stage? 'world'|'after_post' # World pass or display-space foreground using the world camera.
 ---@field color? ScColor # Multiplicative RGBA tint.
 ---@field material? integer # Surface material from the advanced build.
 
@@ -51,6 +56,8 @@
 ---@field passes integer[] # Read-only. Ordered live material handles.
 ---@field limit integer # Read-only. Maximum chain length, four.
 ---@field revision integer # Read-only. Requested chain revision.
+---@field hdr_requested boolean # Read-only. Project requests linear HDR.
+---@field hdr_targets boolean # Read-only. Current post targets are RGBA16F.
 ---@field budget_bytes integer # Read-only. Configured color-target budget.
 ---@field required_color_bytes integer # Read-only. Target bytes required for this chain.
 ---@field allocated_color_bytes integer # Read-only. GPU color-target bytes currently allocated.
@@ -218,6 +225,10 @@
 ---@field screen? boolean # Diagonal exchanges source axes after flips; screen selects logical viewport coordinates. Default false.
 ---@field color? string # #RRGGBB or #RRGGBBAA tint, including opacity. Default "#FFFFFFFF".
 ---@field layer? integer # Omitted preserves submission order; present joins stable scene sorting and forbids nesting in UI clips. Range -32768..32767.
+---@field stage? 'world'|'after_post' # World foreground is composited after tone mapping and before UI.
+---@field unlit? boolean # Bypass room lighting in HDR.
+---@field anchor_x? number # Shared image group anchor in world units; requires anchor_y.
+---@field anchor_y? number # World anchor Y.
 ---@field material? integer|false # Requires materials capability. Live surface handle or false for builtin shader; omitted inherits image binding.
 ---@field slice? ScImageSlice # Nine-slice source insets. Omitted draws one stretched image; consumes one draw command either way.
 
@@ -394,6 +405,7 @@
 ---@field anchor_y number # Read-only effective camera state; center, anchor and view_* values interpolate in draw.
 ---@field view_zoom number # Read-only effective camera state; center, anchor and view_* values interpolate in draw.
 ---@field view_rotation number # Read-only effective camera state; center, anchor and view_* values interpolate in draw.
+---@field screen ScCameraRect # Client bounds in centred authored UI coordinates, including expanded margins.
 ---@field visible ScCameraRect # Conservative world AABB of rotated viewport, including shake.
 
 ---@class ScCameraRect
@@ -424,9 +436,12 @@
 ---@field y number # World-space light center Y; positive down. Range -1000000..1000000.
 ---@field radius? number # Attenuation radius, pixels. Range 0.001..1024. Default 128.
 ---@field height? number # Height above the 2D surface in pixels, used only for normal-map diffuse shading; does not change shadow geometry. Range 0.001..4096. Default 32.
+---@field rim? number # HDR edge reflectance on mapped, sloping pixels facing this source; default zero. Range 0..2. Default 0.
+---@field surface_depth? number # Receiver thickness in world pixels for the first shadow-casting surface. Range 0..6. Default 0.
 ---@field intensity? number # Linear intensity multiplied by color alpha; zero does not consume a visible-light slot. Range 0..1. Default 1.
 ---@field softness? number # Source radius, pixels; omitted inherits lighting.configure at submission. Ignored for non-shadow lights. Range 0..32.
 ---@field samples? integer # 1..8; omitted inherits lighting.configure. One sample is centered; ignored when shadows=false.
+---@field beam? number[] # Projected aperture {dx,dy,half_start,half_end} in world pixels. Positive dy and widths; requires normal maps.
 ---@field shadows? boolean # Enable geometry occlusion and area samples; false draws an unoccluded point light. Default true.
 ---@field color? ScColor # RGB light color with alpha intensity. This does not whiten the supplied RGB. Default "#FFFFFFFF".
 ---@field ignore? integer # Live entity handle excluded from this light's occlusion; 0 means no exclusion. Default 0.
@@ -927,7 +942,7 @@ function sc.net.join(ipv4, port) end
 ---@field data_version? integer # Positive save data version; old versions are not accepted. Default 1.
 ---@field limits? ScProjectLimits # Room capacities, allocated at project load.
 ---@field modules? string[] # Up to 32 required build capabilities reported by --api.
----@field render? {resolution:'pixel'|'native'} # World render target resolution. Defaults to pixel.
+---@field render? {resolution?:'pixel'|'native',hdr?:boolean,pixel_grid?:boolean,expand_view?:boolean,postprocess_scale?:number,scene_read_scale?:number} # World render target resolution. Defaults to pixel.
 ---@field display? ScSettingsPatch # Application defaults; valid persisted preferences take precedence.
 ---@field stream_indexes? table<string,string> # At most 256 room .lua path to built map .json index mappings; requires streaming.
 -- Optional project.lua returns ScProject; unknown fields error. It contains data, not callbacks.
@@ -1506,17 +1521,18 @@ function sc.input.text() end
 ---@return number x # Accumulated horizontal wheel delta.
 ---@return number y # Accumulated vertical wheel delta.
 function sc.input.wheel() end
----Atomically patch area-light softness and sample count; glows cast geometry shadows excluding their own body. Settings are presentation-only.
+---Set area-light softness and samples, or directional sun vector, strength and RGB tint for atlas materials.
 ---Phases: load, init, update.
 ---Capacity: softness 0..32 pixels (default 0); samples 1..8 (default 1).
----@param options {softness?:number,samples?:integer}
+---@param options {softness?:number,samples?:integer,sun_x?:number,sun_y?:number,sun_z?:number,sun_strength?:number,sun_color?:string}
 function sc.lighting.configure(options) end
----Bind a same-size normal image/atlas during initialization; shared by world images, sprites and tiles. Rebinding a source path replaces its previous mapping atomically.
+---Bind a same-size tangent RGB normal map. Optional emission_alpha_gain (0..16) uses the alpha channel for linear HDR emission on world image commands.
 ---Phases: load, init.
 ---Capacity: 64 image/atlas bindings; matching dimensions; 64 MiB normal-target budget.
 ---@param image string
 ---@param normal_map string
-function sc.lighting.normal(image, normal_map) end
+---@param options? {emission_alpha_gain:number}
+function sc.lighting.normal(image, normal_map, options) end
 ---Choose body (default physical filters), bounds (rotated visual rectangle), shape (stored geometry regardless of physical flags), or none. Does not create/change physics. Generation checks prevent slot reuse from inheriting overrides.
 ---Phases: load, init, update.
 ---Capacity: project.limits.entities; storage allocated while loading.

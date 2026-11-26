@@ -71,14 +71,14 @@ static void test_cpp_value_initialization(void) {
     }));
     CHECK(world.particles.count==0);
     const auto initial_hash=sc_state_hash(&world);
-    CHECK(initial_hash==UINT64_C(0x73dc3c94ee656cdf));
+    CHECK(initial_hash==UINT64_C(0x13263ba3748526dc));
     world.map.tiles[1] = '#';
     world.held = SC_JUMP;
     world.tick = 42;
     sc_world_init(&world, 0);
     CHECK(sc_state_hash(&world) == initial_hash);
     sc_world_init(&world, 42);
-    CHECK(sc_state_hash(&world) == UINT64_C(0x1327e893b2c81c77));
+    CHECK(sc_state_hash(&world) == UINT64_C(0x9416d11040a81fc4));
     const auto copy_storage = std::unique_ptr<ScWorld>(new ScWorld);
     auto& copy = *copy_storage; copy.map = world.map;
     copy.map.tiles[1] = '#';

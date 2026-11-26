@@ -70,9 +70,11 @@ void lifecycle() {
     check(bool(sc_save_write(path,record(5),"test",1)),"next checkpoint");
     check(count(path)==1,"deleted record eventually collected");
     write_text(path+".chunks/user-note.txt","keep");
-    check(bool(sc_save_delete(path)),"slot deletion");
+    check(!sc_save_delete(path),"slot deletion reports incomplete delete for nonempty chunk directory");
     check(!std::filesystem::exists(path)&&!std::filesystem::exists(path+".bak"),"both indices removed");
     check(count(path)==1&&std::filesystem::exists(path+".chunks/user-note.txt"),"deletion leaves unrelated files alone");
+    std::filesystem::remove(path+".chunks/user-note.txt");
+    check(bool(sc_save_delete(path))&&!std::filesystem::exists(path+".chunks"),"slot deletion removes empty chunk directory");
 }
 void interruption() {
     for(int boundary=0;boundary<3;++boundary) {

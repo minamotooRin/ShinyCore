@@ -50,7 +50,7 @@ return {gravity=0,init=function()
     UI.layout(ui,384,216)
 end,update=function(dt)
     if sc.tick()==1 then assert(sc.projectiles.count()==0 and #sc.projectiles.hits()==1) end
-    sc.debug.watch("ui",UI.inspect(ui))
+    sc.debug.watch("ui",(UI.inspect(ui)))
     sc.debug.watch("verified",true)
 end,draw=function() UI.draw(ui) end}
 ''',encoding="utf-8")

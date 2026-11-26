@@ -49,7 +49,7 @@ return {
             local length = 15 + (i * 13) % 31
             detail(x, 39, 1, length, "#446b5c", -20)
             detail(x - 2, 43 + math.floor(length * .5), 5, 2, "#769a75", -19)
-            detail(x, 40 + length, 2, 2, "#c0c690", -18, 14)
+            detail(x, 40 + length, 2, 2, "#c0c690", -18, i % 2 == 0 and 14 or 0)
         end
         for i = 0, 10 do
             local x = 70 + i * 27

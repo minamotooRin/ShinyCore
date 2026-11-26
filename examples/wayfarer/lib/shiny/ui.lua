@@ -560,7 +560,7 @@ local function update_tooltip(ui,dt,modal,x,y,viewport,bar_pointer,wheel_pointer
         hint.elapsed=0; hint.dismissed=false
     end
     local escape=was_visible and sc.input.key_pressed("escape")
-    ui.tooltip=nil
+    ui.tooltip=nil; hint.visible=false
     if escape then hint.dismissed=true end
     if pressed or sc.input.mouse_released("left") or ui.active or ui.scroll_drag or wheel_pointer or
         #committed>0 or #composition>0 then
@@ -593,7 +593,7 @@ local function update_tooltip(ui,dt,modal,x,y,viewport,bar_pointer,wheel_pointer
     end
     r.x=math.max(margin,math.min(ui.width-margin-r.w,r.x))
     r.y=math.max(margin,math.min(ui.height-margin-r.h,r.y))
-    ui.tooltip=popup
+    ui.tooltip=popup; hint.visible=true
     return escape
 end
 local function scrollbar_input(ui,modal,x,y,viewport)
@@ -727,7 +727,7 @@ local function update_list(ui,node,y,hovered,focused,pad_navigation,spatial)
 end
 function UI.update(ui,dt,width,height,actions)
     assert(type(dt)=="number" and dt>=0 and dt<math.huge,"finite nonnegative UI step required")
-    local tooltip_was_visible=ui.tooltip~=nil
+    local tooltip_was_visible=ui.tooltip~=nil or ui.hint.visible==true
     local layout_changed=ui.dirty or ui.layout_pending or width~=ui.width or height~=ui.height
     local scroll_request=ui.scroll_request
     UI.layout(ui,width,height); ui.events={}

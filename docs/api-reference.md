@@ -139,6 +139,7 @@ also use the descriptions and [authoring annotations](api.lua).
 | anchor_y | number | Read-only effective camera state; center, anchor and view_* values interpolate in draw. |
 | view_zoom | number | Read-only effective camera state; center, anchor and view_* values interpolate in draw. |
 | view_rotation | number | Read-only effective camera state; center, anchor and view_* values interpolate in draw. |
+| screen | ScCameraRect | Client bounds in centred authored UI coordinates, including expanded margins. |
 | visible | ScCameraRect | Conservative world AABB of rotated viewport, including shake. |
 
 
@@ -302,6 +303,10 @@ also use the descriptions and [authoring annotations](api.lua).
 | screen? | boolean | Diagonal exchanges source axes after flips; screen selects logical viewport coordinates. Default false. |
 | color? | string | #RRGGBB or #RRGGBBAA tint, including opacity. Default "#FFFFFFFF". |
 | layer? | integer | Omitted preserves submission order; present joins stable scene sorting and forbids nesting in UI clips. Range -32768..32767. |
+| stage? | 'world'\|'after_post' | World foreground is composited after tone mapping and before UI. |
+| unlit? | boolean | Bypass room lighting in HDR. |
+| anchor_x? | number | Shared image group anchor in world units; requires anchor_y. |
+| anchor_y? | number | World anchor Y. |
 | material? | integer\|false | Requires materials capability. Live surface handle or false for builtin shader; omitted inherits image binding. |
 | slice? | ScImageSlice | Nine-slice source insets. Omitted draws one stretched image; consumes one draw command either way. |
 
@@ -646,9 +651,12 @@ also use the descriptions and [authoring annotations](api.lua).
 | y | number | World-space light center Y; positive down. Range -1000000..1000000. |
 | radius? | number | Attenuation radius, pixels. Range 0.001..1024. Default 128. |
 | height? | number | Height above the 2D surface in pixels, used only for normal-map diffuse shading; does not change shadow geometry. Range 0.001..4096. Default 32. |
+| rim? | number | HDR edge reflectance on mapped, sloping pixels facing this source; default zero. Range 0..2. Default 0. |
+| surface_depth? | number | Receiver thickness in world pixels for the first shadow-casting surface. Range 0..6. Default 0. |
 | intensity? | number | Linear intensity multiplied by color alpha; zero does not consume a visible-light slot. Range 0..1. Default 1. |
 | softness? | number | Source radius, pixels; omitted inherits lighting.configure at submission. Ignored for non-shadow lights. Range 0..32. |
 | samples? | integer | 1..8; omitted inherits lighting.configure. One sample is centered; ignored when shadows=false. |
+| beam? | number[] | Projected aperture {dx,dy,half_start,half_end} in world pixels. Positive dy and widths; requires normal maps. |
 | shadows? | boolean | Enable geometry occlusion and area samples; false draws an unoccluded point light. Default true. |
 | color? | ScColor | RGB light color with alpha intensity. This does not whiten the supplied RGB. Default "#FFFFFFFF". |
 | ignore? | integer | Live entity handle excluded from this light's occlusion; 0 means no exclusion. Default 0. |
@@ -662,6 +670,8 @@ also use the descriptions and [authoring annotations](api.lua).
 | passes | integer[] | Read-only. Ordered live material handles. |
 | limit | integer | Read-only. Maximum chain length, four. |
 | revision | integer | Read-only. Requested chain revision. |
+| hdr_requested | boolean | Read-only. Project requests linear HDR. |
+| hdr_targets | boolean | Read-only. Current post targets are RGBA16F. |
 | budget_bytes | integer | Read-only. Configured color-target budget. |
 | required_color_bytes | integer | Read-only. Target bytes required for this chain. |
 | allocated_color_bytes | integer | Read-only. GPU color-target bytes currently allocated. |
@@ -681,7 +691,7 @@ also use the descriptions and [authoring annotations](api.lua).
 | data_version? | integer | Positive save data version; old versions are not accepted. Default 1. |
 | limits? | ScProjectLimits | Room capacities, allocated at project load. |
 | modules? | string[] | Up to 32 required build capabilities reported by --api. |
-| render? | {resolution:'pixel'\|'native'} | World render target resolution. Defaults to pixel. |
+| render? | {resolution?:'pixel'\|'native',hdr?:boolean,pixel_grid?:boolean,expand_view?:boolean,postprocess_scale?:number,scene_read_scale?:number} | World render target resolution. Defaults to pixel. |
 | display? | ScSettingsPatch | Application defaults; valid persisted preferences take precedence. |
 | stream_indexes? | table<string,string> | At most 256 room .lua path to built map .json index mappings; requires streaming. |
 
@@ -916,6 +926,11 @@ also use the descriptions and [authoring annotations](api.lua).
 | scale? | number | Uniform local scale, default one. |
 | angle? | number | Rotation in radians. |
 | layer? | integer | World layer; omitted draws after layered geometry. |
+| variant? | integer | Per-instance shader choice 0..7 (scSurfaceVariant). |
+| unlit? | boolean | Keep the authored surface independent of room and point lighting in HDR worlds. |
+| feather? | number | Native-resolution contour fringe width in output pixels, 1..6. |
+| emission? | number | Linear added radiance scale 0..16 in HDR worlds. |
+| stage? | 'world'\|'after_post' | World pass or display-space foreground using the world camera. |
 | color? | ScColor | Multiplicative RGBA tint. |
 | material? | integer | Surface material from the advanced build. |
 
@@ -1021,8 +1036,8 @@ also use the descriptions and [authoring annotations](api.lua).
 | sc.key_down | name: ScKey | boolean | load, init, update, draw, ui_update |
 | sc.key_pressed | name: ScKey | boolean | load, init, update, draw, ui_update |
 | sc.key_released | name: ScKey | boolean | load, init, update, draw, ui_update |
-| sc.lighting.configure | options: {softness?:number,samples?:integer} | none | load, init, update |
-| sc.lighting.normal | image: string, normal_map: string | none | load, init |
+| sc.lighting.configure | options: {softness?:number,samples?:integer,sun_x?:number,sun_y?:number,sun_z?:number,sun_strength?:number,sun_color?:string} | none | load, init, update |
+| sc.lighting.normal | image: string, normal_map: string, options?: {emission_alpha_gain:number} | none | load, init |
 | sc.lighting.occluder | id: ScEntityId, mode: 'body'\|'bounds'\|'shape'\|'none' | none | load, init, update |
 | sc.lighting.occluder_mode | id: ScEntityId | 'body'\|'bounds'\|'shape'\|'none' | load, init, update, draw, ui_update |
 | sc.lighting.point | spec: ScPointLight | none | draw |
